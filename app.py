@@ -12,10 +12,9 @@ st.set_page_config(
     layout="wide"
 )
 
-# Load dataset
 @st.cache_data
 def load_data():
-    path = Path(__file__).parent / "data" / "aa.csv"
+    path = Path(__file__).parent / "data" / "journal.csv"
     return pd.read_csv(path, low_memory=False)
 
 # Load NLP model
