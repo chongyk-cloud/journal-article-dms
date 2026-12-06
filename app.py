@@ -74,9 +74,21 @@ if page == "Dashboard":
         df["Country"].value_counts().head(10)
     )
 
+
 # Journal Library
 elif page == "Journal Library":
+
     st.title("Journal Library")
+
+    st.caption(
+        "Browse, search and inspect academic journals."
+    )
+
+    # ==============================
+    # 1. Journal Search
+    # ==============================
+
+    st.subheader("Search Journals")
 
     query = st.text_input(
         "Search journal title",
@@ -92,11 +104,62 @@ elif page == "Journal Library":
         )
     ]
 
+    # ==============================
+    # 2. Journal Filters
+    # ==============================
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+
+        countries = ["All Countries"] + sorted(
+            df.loc[
+                df["Country"] != "",
+                "Country"
+            ].unique().tolist()
+        )
+
+        selected_country = st.selectbox(
+            "Country",
+            countries
+        )
+
+    with col2:
+
+        quartiles = ["All Quartiles"] + sorted(
+            df.loc[
+                df["Best Quartile"] != "",
+                "Best Quartile"
+            ].unique().tolist()
+        )
+
+        selected_quartile = st.selectbox(
+            "Journal Quartile",
+            quartiles
+        )
+
+    if selected_country != "All Countries":
+
+        results = results[
+            results["Country"] == selected_country
+        ]
+
+    if selected_quartile != "All Quartiles":
+
+        results = results[
+            results["Best Quartile"] == selected_quartile
+        ]
+
+    # ==============================
+    # 3. Display Journal Records
+    # ==============================
+
     st.write(f"Found {len(results):,} journals")
 
     st.dataframe(
         results[
             [
+                "Document_ID",
                 "Title",
                 "Country",
                 "Publisher",
@@ -108,6 +171,219 @@ elif page == "Journal Library":
         ],
         hide_index=True
     )
+
+    if results.empty:
+
+        st.warning(
+            "No journals match your search criteria."
+        )
+
+    else:
+
+        st.divider()
+
+        # ==============================
+        # 4. Document Viewer
+        # ==============================
+
+        st.subheader("Journal Document Viewer")
+
+        selected_index = st.selectbox(
+            "Select a journal to view",
+            options=results.index.tolist(),
+            format_func=lambda i: (
+                f"{df.loc[i, 'Title']} "
+                f"({df.loc[i, 'Document_ID']})"
+            )
+        )
+
+        selected = df.loc[selected_index]
+
+        st.markdown(
+            f"### {selected['Title']}"
+        )
+
+        st.caption(
+            f"Document ID: {selected['Document_ID']}"
+        )
+
+        tab1, tab2, tab3 = st.tabs(
+            [
+                "Metadata",
+                "Document Text",
+                "Named Entities"
+            ]
+        )
+
+        # ==============================
+        # 5. Metadata Tab
+        # ==============================
+
+        with tab1:
+
+            st.subheader("Journal Information")
+
+            metadata = {
+                "Title": selected["Title"],
+                "Publisher": selected["Publisher"],
+                "Country": selected["Country"],
+                "Research Field": selected[
+                    "Best Subject Area"
+                ],
+                "Categories": selected[
+                    "Best Categories"
+                ],
+                "Language": selected[
+                    "ISO Language Code"
+                ],
+                "Coverage": selected["Coverage"],
+                "Quartile": selected["Best Quartile"]
+            }
+
+            for label, value in metadata.items():
+
+                if pd.isna(value) or value == "":
+                    value = "Not available"
+
+                st.write(f"**{label}:** {value}")
+
+            st.divider()
+
+            st.subheader("Journal Metrics")
+
+            metric1, metric2, metric3 = st.columns(3)
+
+            metric1.metric(
+                "SJR Index",
+                selected["SJR-index"]
+                if pd.notna(selected["SJR-index"])
+                else "N/A"
+            )
+
+            metric2.metric(
+                "CiteScore",
+                selected["CiteScore"]
+                if pd.notna(selected["CiteScore"])
+                else "N/A"
+            )
+
+            metric3.metric(
+                "H-index",
+                selected["H-index"]
+                if pd.notna(selected["H-index"])
+                else "N/A"
+            )
+
+        # ==============================
+        # 6. Document Text Tab
+        # ==============================
+
+        with tab2:
+
+            st.subheader("Generated Document Text")
+
+            st.caption(
+                "This document is automatically constructed "
+                "from cleaned journal metadata."
+            )
+
+            st.write(selected["Document_Text"])
+
+            st.divider()
+
+            col1, col2 = st.columns(2)
+
+            col1.metric(
+                "Word Count",
+                selected["Word_Count"]
+            )
+
+            col2.metric(
+                "Character Count",
+                len(selected["Document_Text"])
+            )
+
+            st.download_button(
+                label="Download Document",
+                data=selected["Document_Text"].encode(
+                    "utf-8"
+                ),
+                file_name=(
+                    f"{selected['Document_ID']}.txt"
+                ),
+                mime="text/plain"
+            )
+
+        # ==============================
+        # 7. Named Entities Tab
+        # ==============================
+
+        with tab3:
+
+            st.subheader("Named Entity Recognition")
+
+            st.caption(
+                "Automatically extracted entities using "
+                "the spaCy English NER model."
+            )
+
+            doc = nlp(selected["Document_Text"])
+
+            entities = [
+                {
+                    "Entity": ent.text,
+                    "Type": ent.label_,
+                    "Description": (
+                        spacy.explain(ent.label_)
+                        or "Custom entity"
+                    )
+                }
+                for ent in doc.ents
+            ]
+
+            col1, col2 = st.columns(2)
+
+            col1.metric(
+                "Detected Entities",
+                len(entities)
+            )
+
+            col2.metric(
+                "Entity Types",
+                len(set(
+                    ent.label_
+                    for ent in doc.ents
+                ))
+            )
+
+            st.subheader("Highlighted Document")
+
+            html = displacy.render(
+                doc,
+                style="ent"
+            )
+
+            st.components.v1.html(
+                html,
+                height=300,
+                scrolling=True
+            )
+
+            st.subheader("Extracted Entities")
+
+            if entities:
+
+                st.dataframe(
+                    pd.DataFrame(entities),
+                    hide_index=True
+                )
+
+            else:
+
+                st.info(
+                    "No named entities were detected."
+                )
+
 
 # Named Entity Recognition
 elif page == "Named Entity Recognition":
@@ -265,59 +541,7 @@ elif page == "Data Preprocessing":
 
     st.divider()
 
-    # NLP document construction
-    st.subheader("Generated NLP Documents")
-
-    selected_index = st.selectbox(
-        "Select a journal",
-        options=df.index,
-        format_func=lambda i: df.loc[i, "Title"]
-    )
-
-    selected = df.loc[selected_index]
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-
-        st.markdown("#### Original Metadata")
-
-        st.write("Title:", selected["Title"])
-        st.write(
-            "Publisher:",
-            selected["Publisher"] or "Not available"
-        )
-        st.write("Country:", selected["Country"])
-        st.write(
-            "Research Field:",
-            selected["Best Subject Area"]
-        )
-        st.write(
-            "Categories:",
-            selected["Best Categories"]
-        )
-
-    with col2:
-
-        st.markdown("#### NLP-Ready Document")
-
-        st.code(
-            selected["Document_Text"],
-            language=None,
-            wrap_lines=True
-        )
-
-        st.write(
-            "Document ID:",
-            selected["Document_ID"]
-        )
-
-        st.write(
-            "Word Count:",
-            selected["Word_Count"]
-        )
-
-    st.divider()
+  
 
     # Processed dataset export
     st.subheader("Export Processed Dataset")
