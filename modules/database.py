@@ -74,7 +74,19 @@ def init_database():
                     ON DELETE CASCADE
             )
         """)
+        # Store original uploaded article files
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS article_files (
+                document_id TEXT PRIMARY KEY,
+                file_name TEXT NOT NULL,
+                mime_type TEXT NOT NULL,
+                file_data BLOB NOT NULL,
 
+                FOREIGN KEY (document_id)
+                    REFERENCES documents(document_id)
+                    ON DELETE CASCADE
+            )
+        """)
         # Indexes for faster retrieval
         conn.execute("""
             CREATE INDEX IF NOT EXISTS
@@ -98,8 +110,7 @@ def init_database():
 
 
 # 3. Save document and entities
-def save_document(document, entities):
-
+def save_document(document, entities, source_file=None):
     with get_connection() as conn:
 
         conn.execute("""
