@@ -5,6 +5,13 @@ import pandas as pd
 import spacy
 from spacy import displacy
 from modules.preprocessing import preprocess_data
+from modules.ner import (
+    build_matcher,
+    recognize_entities,
+    extract_entity_records,
+    get_dictionary_statistics,
+    ENTITY_COLORS
+)
 
 # Page configuration
 st.set_page_config(
@@ -35,6 +42,18 @@ def load_model():
 
 raw_df, df, preprocessing_stats = load_data()
 nlp = load_model()
+
+
+@st.cache_resource
+def load_academic_matcher(_nlp, dataset):
+
+    return build_matcher(_nlp, dataset)
+
+
+academic_matcher = load_academic_matcher(
+    nlp,
+    df
+)
 
 # Sidebar navigation
 st.sidebar.title("📚 Journal and Article DMS")
@@ -324,22 +343,18 @@ elif page == "Journal Library":
 
             st.caption(
                 "Automatically extracted entities using "
-                "the spaCy English NER model."
-            )
+                "hybrid statistical and rule-based NER.")
 
-            doc = nlp(selected["Document_Text"])
+            doc = recognize_entities(
+    nlp,
+    academic_matcher,
+    selected["Document_Text"]
+)
 
-            entities = [
-                {
-                    "Entity": ent.text,
-                    "Type": ent.label_,
-                    "Description": (
-                        spacy.explain(ent.label_)
-                        or "Custom entity"
-                    )
-                }
-                for ent in doc.ents
-            ]
+            entities = extract_entity_records(
+    doc,
+    selected["Document_ID"]
+)
 
             col1, col2 = st.columns(2)
 
@@ -359,9 +374,9 @@ elif page == "Journal Library":
             st.subheader("Highlighted Document")
 
             html = displacy.render(
-                doc,
-                style="ent"
-            )
+            doc,
+            style="ent",
+            options={"colors": ENTITY_COLORS})
 
             st.components.v1.html(
                 html,
