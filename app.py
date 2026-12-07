@@ -39,6 +39,14 @@ from modules.database import (
 
 from modules.highlighting import highlight_document
 
+from modules.search import (
+    search_documents,
+    count_matching_documents,
+    get_matching_entities,
+    get_search_entity_types,
+    ENTITY_NAMES
+)
+
 # Page configuration
 st.set_page_config(
     page_title="Journal and Article DMS",
@@ -88,7 +96,8 @@ st.sidebar.title("📚 Journal and Article DMS")
 navigation = [
     "Home",
     "Journal Library",
-    "My Articles"
+    "My Articles",
+    "Intelligent Search"
 ]
 
 with st.sidebar.expander("Developer Tools"):
