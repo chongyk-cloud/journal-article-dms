@@ -400,60 +400,282 @@ elif page == "Journal Library":
                 )
 
 
+
 # Named Entity Recognition
 elif page == "Named Entity Recognition":
+
     st.title("Named Entity Recognition")
 
-    st.write(
-        "Extract and highlight named entities "
-        "from academic text."
+    st.caption(
+        "Academic entity extraction using statistical "
+        "and rule-based NLP techniques."
     )
 
-    text = st.text_area(
-        "Enter academic text",
-        height=200
+    # ==============================
+    # 1. Academic Dictionary
+    # ==============================
+
+    st.subheader("Academic Entity Dictionary")
+
+    dictionary_stats = get_dictionary_statistics(df)
+
+    st.dataframe(
+        dictionary_stats,
+        hide_index=True
     )
 
-    if st.button("Analyse Text", type="primary"):
+    st.metric(
+        "Total Dictionary Entries",
+        f"{dictionary_stats['Dictionary Entries'].sum():,}"
+    )
+
+    st.divider()
+
+    # ==============================
+    # 2. Select Input Source
+    # ==============================
+
+    st.subheader("Document Input")
+
+    source = st.radio(
+        "Input source",
+        [
+            "Enter Text",
+            "Select Journal"
+        ],
+        horizontal=True
+    )
+
+    if source == "Enter Text":
+
+        text = st.text_area(
+            "Enter academic text",
+            height=200,
+            placeholder=(
+                "Paste a research abstract or "
+                "academic document here..."
+            )
+        )
+
+    else:
+
+        selected_index = st.selectbox(
+            "Select journal",
+            options=df.index.tolist(),
+            format_func=lambda i: (
+                df.loc[i, "Title"]
+            )
+        )
+
+        text = df.loc[
+            selected_index,
+            "Document_Text"
+        ]
+
+        st.write(text)
+
+    # ==============================
+    # 3. Select Recognition Method
+    # ==============================
+
+    method = st.radio(
+        "NER method",
+        [
+            "Hybrid Academic NER",
+            "Baseline spaCy NER",
+            "Compare Both"
+        ],
+        horizontal=True
+    )
+
+    # ==============================
+    # 4. Perform NER
+    # ==============================
+
+    if st.button(
+        "Analyse Document",
+        type="primary"
+    ):
 
         if not text.strip():
-            st.warning("Please enter some text.")
+
+            st.warning(
+                "Please enter or select a document."
+            )
 
         else:
-            doc = nlp(text)
 
-            entities = [
-                {
-                    "Entity": ent.text,
-                    "Type": ent.label_,
-                    "Description": spacy.explain(ent.label_)
+            if method == "Hybrid Academic NER":
+
+                documents = {
+                    "Hybrid Academic NER":
+                        recognize_entities(
+                            nlp,
+                            academic_matcher,
+                            text
+                        )
                 }
-                for ent in doc.ents
-            ]
 
-            st.subheader("Highlighted Entities")
+            elif method == "Baseline spaCy NER":
 
-            html = displacy.render(
-                doc,
-                style="ent"
+                documents = {
+                    "Baseline spaCy NER":
+                        nlp(text)
+                }
+
+            else:
+
+                documents = {
+                    "Baseline spaCy NER":
+                        nlp(text),
+
+                    "Hybrid Academic NER":
+                        recognize_entities(
+                            nlp,
+                            academic_matcher,
+                            text
+                        )
+                }
+
+            # ==============================
+            # 5. Display Results
+            # ==============================
+
+            result_tabs = st.tabs(
+                list(documents.keys())
             )
 
-            st.components.v1.html(
-                html,
-                height=250,
-                scrolling=True
-            )
+            for tab, (name, doc) in zip(
+                result_tabs,
+                documents.items()
+            ):
 
-            st.subheader("Extracted Entities")
+                with tab:
 
-            if entities:
+                    records = extract_entity_records(
+                        doc
+                    )
+
+                    col1, col2 = st.columns(2)
+
+                    col1.metric(
+                        "Detected Entities",
+                        len(records)
+                    )
+
+                    col2.metric(
+                        "Entity Types",
+                        len({
+                            ent.label_
+                            for ent in doc.ents
+                        })
+                    )
+
+                    st.subheader(
+                        "Highlighted Document"
+                    )
+
+                    html = displacy.render(
+                        doc,
+                        style="ent",
+                        options={
+                            "colors": ENTITY_COLORS
+                        }
+                    )
+
+                    st.components.v1.html(
+                        html,
+                        height=300,
+                        scrolling=True
+                    )
+
+                    st.subheader(
+                        "Extracted Entities"
+                    )
+
+                    if records:
+
+                        entity_df = pd.DataFrame(
+                            records
+                        ).drop(
+                            columns=["Document_ID"]
+                        )
+
+                        st.dataframe(
+                            entity_df,
+                            hide_index=True
+                        )
+
+                        st.subheader(
+                            "Entity Distribution"
+                        )
+
+                        st.bar_chart(
+                            entity_df["Type"]
+                            .value_counts()
+                        )
+
+                        st.download_button(
+                            "Download Extracted Entities",
+                            data=entity_df.to_csv(
+                                index=False
+                            ).encode("utf-8"),
+                            file_name="entities.csv",
+                            mime="text/csv",
+                            key=f"download_{name}"
+                        )
+
+                    else:
+
+                        st.info(
+                            "No named entities detected."
+                        )
+
+            # ==============================
+            # 6. Model Comparison
+            # ==============================
+
+            if method == "Compare Both":
+
+                st.divider()
+
+                st.subheader(
+                    "NER Method Comparison"
+                )
+
+                comparison = []
+
+                for name, doc in documents.items():
+
+                    comparison.append({
+                        "Method": name,
+                        "Total Entities": len(doc.ents),
+                        "Unique Entity Types": len({
+                            ent.label_
+                            for ent in doc.ents
+                        }),
+                        "Journal Entities": sum(
+                            ent.label_ == "JOURNAL"
+                            for ent in doc.ents
+                        ),
+                        "Research Field Entities": sum(
+                            ent.label_ == "RESEARCH_FIELD"
+                            for ent in doc.ents
+                        )
+                    })
+
                 st.dataframe(
-                    pd.DataFrame(entities),
+                    pd.DataFrame(comparison),
                     hide_index=True
                 )
-            else:
-                st.info("No named entities found.")
-    
+
+                st.info(
+                    "Entity counts compare model "
+                    "coverage, not recognition accuracy. "
+                    "Accuracy requires manually labelled "
+                    "ground-truth entities."
+                )
+
 # Data Preprocessing Page
 elif page == "Data Preprocessing":
 
