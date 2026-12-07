@@ -24,6 +24,21 @@ from modules.database import (
 
 from modules.indexing import index_journals
 
+from modules.articles import (
+    add_article,
+    list_articles,
+    get_original_file,
+    rename_article,
+    delete_article
+)
+
+from modules.database import (
+    get_document,
+    get_document_entities
+)
+
+from modules.highlighting import highlight_document
+
 # Page configuration
 st.set_page_config(
     page_title="Journal and Article DMS",
@@ -70,19 +85,34 @@ init_database()
 # Sidebar navigation
 st.sidebar.title("📚 Journal and Article DMS")
 
-page = st.sidebar.radio(
-    "Navigation",
-    [
-        "Dashboard",
-        "Journal Library",
+navigation = [
+    "Home",
+    "Journal Library",
+    "My Articles"
+]
+
+with st.sidebar.expander("Developer Tools"):
+
+    show_developer_tools = st.checkbox(
+        "Show technical pages",
+        value=False
+    )
+
+if show_developer_tools:
+
+    navigation.extend([
         "Data Preprocessing",
         "Named Entity Recognition",
         "Database Management"
-    ]
+    ])
+
+page = st.sidebar.radio(
+    "Navigation",
+    navigation
 )
 
 # Dashboard
-if page == "Dashboard":
+if page == "Home":
     st.title("Journal and Article DMS")
     st.caption("NLP-based Academic Document Management System")
 
@@ -1053,6 +1083,441 @@ elif page == "Database Management":
         "This database preview shows a limited "
         "number of stored records."
     )
+
+# My Articles
+elif page == "My Articles":
+
+    st.title("My Articles")
+
+    st.caption(
+        "Upload, organise and explore "
+        "your academic document collection."
+    )
+
+    # Display messages after an update
+    if "article_notice" in st.session_state:
+
+        st.success(
+            st.session_state.pop("article_notice")
+        )
+
+    # ==============================
+    # 1. Article Upload
+    # ==============================
+
+    with st.expander(
+        "➕ Upload a Research Article",
+        expanded=True
+    ):
+
+        with st.form(
+            "upload_article",
+            clear_on_submit=True
+        ):
+
+            uploaded_file = st.file_uploader(
+                "Choose a document",
+                type=["pdf", "txt"],
+                help="Maximum file size: 20 MB"
+            )
+
+            article_title = st.text_input(
+                "Article title (optional)",
+                placeholder=(
+                    "Leave empty to use the filename"
+                )
+            )
+
+            submitted = st.form_submit_button(
+                "Add to Library",
+                type="primary"
+            )
+
+        if submitted:
+
+            if uploaded_file is None:
+
+                st.warning(
+                    "Please select a document."
+                )
+
+            else:
+
+                try:
+
+                    with st.spinner(
+                        "Preparing your article..."
+                    ):
+
+                        document_id, created = add_article(
+                            filename=uploaded_file.name,
+                            file_data=uploaded_file.getvalue(),
+                            title=article_title,
+                            nlp=nlp,
+                            matcher=academic_matcher
+                        )
+
+                    if created:
+
+                        st.success(
+                            "Article added successfully."
+                        )
+
+                    else:
+
+                        st.info(
+                            "This article already exists "
+                            "in your library."
+                        )
+
+                except ValueError as error:
+
+                    st.warning(str(error))
+
+                except Exception as error:
+
+                    st.error(
+                        "Unable to process the document. "
+                        "Please check that the file is valid."
+                    )
+
+                    print("Article upload error:", error)
+
+    st.divider()
+
+    # ==============================
+    # 2. Article Collection
+    # ==============================
+
+    st.subheader("Article Collection")
+
+    all_articles = list_articles()
+
+    st.metric(
+        "Stored Articles",
+        len(all_articles)
+    )
+
+    search_query = st.text_input(
+        "Search your articles",
+        placeholder="Enter article title or filename..."
+    )
+
+    articles = list_articles(search_query)
+
+    st.caption(
+        f"{len(articles)} matching articles"
+    )
+
+    if not articles:
+
+        if search_query:
+
+            st.info(
+                "No articles match your search."
+            )
+
+        else:
+
+            st.info(
+                "Your article collection is empty. "
+                "Upload your first research article above."
+            )
+
+    else:
+
+        # Map document IDs to article records
+        article_map = {
+            article["document_id"]: article
+            for article in articles
+        }
+
+        selected_id = st.selectbox(
+            "Select an article",
+            options=list(article_map.keys()),
+            format_func=lambda article_id: (
+                article_map[article_id]["title"]
+                + " — "
+                + (
+                    article_map[article_id]["file_name"]
+                    or "Article"
+                )
+            )
+        )
+
+        article = get_document(selected_id)
+
+        if article is None:
+
+            st.warning(
+                "This article is no longer available."
+            )
+
+            st.stop()
+
+        stored_entities = get_document_entities(
+            selected_id
+        )
+
+        original_file = get_original_file(
+            selected_id
+        )
+
+        st.divider()
+
+        # ==============================
+        # 3. Article Viewer
+        # ==============================
+
+        st.subheader(article["title"])
+
+        st.caption(
+            f"Added: {article['created_at']} (UTC)"
+        )
+
+        tab1, tab2, tab3 = st.tabs([
+            "Document",
+            "Key Entities",
+            "Details"
+        ])
+
+        # ==============================
+        # 4. Document Tab
+        # ==============================
+
+        with tab1:
+
+            show_highlights = st.checkbox(
+                "Highlight key entities",
+                value=True
+            )
+
+            entity_records = (
+                stored_entities.to_dict("records")
+                if show_highlights
+                else []
+            )
+
+            highlighted_html = highlight_document(
+                article["content"],
+                entity_records
+            )
+
+            st.components.v1.html(
+                highlighted_html,
+                height=650,
+                scrolling=True
+            )
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+
+                if original_file:
+
+                    st.download_button(
+                        label="Download Original File",
+                        data=original_file["file_data"],
+                        file_name=original_file["file_name"],
+                        mime=original_file["mime_type"]
+                    )
+
+            with col2:
+
+                st.download_button(
+                    label="Download Extracted Text",
+                    data=article["content"].encode("utf-8"),
+                    file_name=(
+                        f"{article['title']}.txt"
+                    ),
+                    mime="text/plain"
+                )
+
+        # ==============================
+        # 5. Key Entities Tab
+        # ==============================
+
+        with tab2:
+
+            st.subheader("Key Entities")
+
+            st.caption(
+                "Important information automatically "
+                "identified in this article."
+            )
+
+            if stored_entities.empty:
+
+                st.info(
+                    "No named entities were identified."
+                )
+
+            else:
+
+                # Combine repeated entities
+                entity_summary = (
+                    stored_entities
+                    .groupby(
+                        ["Entity", "Type"],
+                        sort=False
+                    )
+                    .size()
+                    .reset_index(
+                        name="Occurrences"
+                    )
+                    .sort_values(
+                        "Occurrences",
+                        ascending=False
+                    )
+                )
+
+                col1, col2 = st.columns(2)
+
+                col1.metric(
+                    "Unique Entities",
+                    len(entity_summary)
+                )
+
+                col2.metric(
+                    "Entity Categories",
+                    entity_summary["Type"].nunique()
+                )
+
+                entity_types = [
+                    "All Categories"
+                ] + sorted(
+                    entity_summary["Type"]
+                    .unique()
+                    .tolist()
+                )
+
+                selected_type = st.selectbox(
+                    "Filter entities",
+                    entity_types
+                )
+
+                if selected_type != "All Categories":
+
+                    entity_summary = entity_summary[
+                        entity_summary["Type"]
+                        == selected_type
+                    ]
+
+                st.dataframe(
+                    entity_summary,
+                    hide_index=True,
+                    use_container_width=True
+                )
+
+                st.download_button(
+                    "Export Key Entities",
+                    data=entity_summary.to_csv(
+                        index=False
+                    ).encode("utf-8"),
+                    file_name="article_entities.csv",
+                    mime="text/csv"
+                )
+
+        # ==============================
+        # 6. Details Tab
+        # ==============================
+
+        with tab3:
+
+            st.write(
+                "**Article Title:**",
+                article["title"]
+            )
+
+            st.write(
+                "**Document Type:** Research Article"
+            )
+
+            if original_file:
+
+                st.write(
+                    "**Original Filename:**",
+                    original_file["file_name"]
+                )
+
+                st.write(
+                    "**File Size:**",
+                    f"{len(original_file['file_data']) / 1024:.1f} KB"
+                )
+
+            st.write(
+                "**Word Count:**",
+                f"{len(article['content'].split()):,}"
+            )
+
+            st.write(
+                "**Date Added:**",
+                f"{article['created_at']} (UTC)"
+            )
+
+            st.divider()
+
+            # Rename article
+            with st.form(
+                f"rename_{selected_id}"
+            ):
+
+                new_title = st.text_input(
+                    "Edit article title",
+                    value=article["title"]
+                )
+
+                rename_submitted = st.form_submit_button(
+                    "Save Changes"
+                )
+
+            if rename_submitted:
+
+                try:
+
+                    rename_article(
+                        selected_id,
+                        new_title
+                    )
+
+                    st.session_state["article_notice"] = (
+                        "Article title updated."
+                    )
+
+                    st.rerun()
+
+                except ValueError as error:
+
+                    st.warning(str(error))
+
+            st.divider()
+
+            # Delete article
+            with st.expander("Delete Article"):
+
+                st.warning(
+                    "Deleting this article will also "
+                    "remove its stored file and entities."
+                )
+
+                confirm_delete = st.checkbox(
+                    "I understand and want to delete this article",
+                    key=f"confirm_{selected_id}"
+                )
+
+                if st.button(
+                    "Delete Article",
+                    disabled=not confirm_delete,
+                    key=f"delete_{selected_id}"
+                ):
+
+                    delete_article(selected_id)
+
+                    st.session_state["article_notice"] = (
+                        "Article deleted successfully."
+                    )
+
+                    st.rerun()
 
 
     
