@@ -166,7 +166,29 @@ def save_document(document, entities, source_file=None):
             )
             for entity in entities
         ])
+        # Save original uploaded file when provided
+        if source_file is not None:
 
+            conn.execute("""
+                INSERT INTO article_files (
+                    document_id,
+                    file_name,
+                    mime_type,
+                    file_data
+                )
+                VALUES (?, ?, ?, ?)
+
+                ON CONFLICT(document_id)
+                DO UPDATE SET
+                    file_name = excluded.file_name,
+                    mime_type = excluded.mime_type,
+                    file_data = excluded.file_data
+            """, (
+                document["Document_ID"],
+                source_file["file_name"],
+                source_file["mime_type"],
+                source_file["file_data"]
+            ))
 
 # 4. Retrieve indexed document IDs
 def get_indexed_document_ids():
