@@ -13,6 +13,17 @@ from modules.ner import (
     ENTITY_COLORS
 )
 
+from modules.database import (
+    init_database,
+    get_database_statistics,
+    get_entity_distribution,
+    get_documents,
+    get_entities,
+    get_indexed_document_ids
+)
+
+from modules.indexing import index_journals
+
 # Page configuration
 st.set_page_config(
     page_title="Journal and Article DMS",
@@ -54,6 +65,7 @@ academic_matcher = load_academic_matcher(
     nlp,
     df
 )
+init_database()
 
 # Sidebar navigation
 st.sidebar.title("📚 Journal and Article DMS")
@@ -64,7 +76,8 @@ page = st.sidebar.radio(
         "Dashboard",
         "Journal Library",
         "Data Preprocessing",
-        "Named Entity Recognition"
+        "Named Entity Recognition",
+        "Database Management"
     ]
 )
 
@@ -789,6 +802,258 @@ elif page == "Data Preprocessing":
         file_name="journal_cleaned.csv",
         mime="text/csv"
     )
+
+# Database Management
+elif page == "Database Management":
+
+    st.title("Database Management")
+
+    st.caption(
+        "Index academic documents and manage "
+        "recognised entities in the SQLite database."
+    )
+
+    # ==============================
+    # 1. Database Overview
+    # ==============================
+
+    stats = get_database_statistics()
+
+    col1, col2, col3, col4 = st.columns(4)
+
+    col1.metric(
+        "Stored Documents",
+        f"{stats['documents']:,}"
+    )
+
+    col2.metric(
+        "Indexed Journals",
+        f"{stats['journals']:,}"
+    )
+
+    col3.metric(
+        "Stored Articles",
+        f"{stats['articles']:,}"
+    )
+
+    col4.metric(
+        "Extracted Entities",
+        f"{stats['entities']:,}"
+    )
+
+    st.metric(
+        "Unique Entities",
+        f"{stats['unique_entities']:,}"
+    )
+
+    st.divider()
+
+    # ==============================
+    # 2. Indexing Progress
+    # ==============================
+
+    st.subheader("Journal Indexing Progress")
+
+    indexed_ids = get_indexed_document_ids()
+
+    total_journals = len(df)
+
+    indexed_journals = int(
+        df["Document_ID"].isin(indexed_ids).sum()
+    )
+
+    remaining = total_journals - indexed_journals
+
+    percentage = (
+        indexed_journals / total_journals
+        if total_journals else 0
+    )
+
+    st.progress(
+        percentage,
+        text=(
+            f"{indexed_journals:,} / "
+            f"{total_journals:,} journals indexed "
+            f"({percentage:.2%})"
+        )
+    )
+
+    col1, col2 = st.columns(2)
+
+    col1.metric(
+        "Remaining Journals",
+        f"{remaining:,}"
+    )
+
+    col2.metric(
+        "Completion",
+        f"{percentage:.2%}"
+    )
+
+    st.divider()
+
+    # ==============================
+    # 3. Batch Entity Indexing
+    # ==============================
+
+    st.subheader("Batch Entity Indexing")
+
+    st.write(
+        "Perform Hybrid Academic NER on "
+        "unprocessed journals and store "
+        "their entities in the database."
+    )
+
+    batch_size = st.selectbox(
+        "Number of journals to process",
+        [10, 50, 100, 500, 1000, 5000, "All Remaining"]
+    )
+
+    if batch_size == "All Remaining":
+
+        batch_size = remaining
+
+    if st.button(
+        "Start Indexing",
+        type="primary",
+        disabled=(remaining == 0)
+    ):
+
+        progress = st.progress(0.0)
+
+        status = st.empty()
+
+        def update_progress(current, total):
+
+            if total:
+
+                progress.progress(
+                    current / total
+                )
+
+                status.write(
+                    f"Processing {current:,} "
+                    f"of {total:,} journals..."
+                )
+
+        with st.spinner("Indexing documents..."):
+
+            result = index_journals(
+                df,
+                nlp,
+                academic_matcher,
+                batch_size=batch_size,
+                progress_callback=update_progress
+            )
+
+        st.session_state["indexing_result"] = result
+
+        st.rerun()
+
+    # Display latest indexing result
+    if "indexing_result" in st.session_state:
+
+        result = st.session_state[
+            "indexing_result"
+        ]
+
+        st.success(
+            f"Indexed {result['processed']:,} journals "
+            f"and extracted "
+            f"{result['entities']:,} entities."
+        )
+
+        if result["failed"]:
+
+            st.warning(
+                f"{result['failed']} documents failed."
+            )
+
+            st.dataframe(
+                pd.DataFrame(result["errors"]),
+                hide_index=True
+            )
+
+    if remaining == 0:
+
+        st.success(
+            "All journals have been indexed."
+        )
+
+    st.divider()
+
+    # ==============================
+    # 4. Entity Distribution
+    # ==============================
+
+    st.subheader("Stored Entity Distribution")
+
+    distribution = get_entity_distribution()
+
+    if not distribution.empty:
+
+        st.bar_chart(
+            distribution.set_index(
+                "Entity Type"
+            )["Count"]
+        )
+
+        st.dataframe(
+            distribution,
+            hide_index=True
+        )
+
+    else:
+
+        st.info(
+            "Start indexing to generate "
+            "entity statistics."
+        )
+
+    st.divider()
+
+    # ==============================
+    # 5. Database Preview
+    # ==============================
+
+    st.subheader("Database Preview")
+
+    limit = st.selectbox(
+        "Preview records",
+        [10, 50, 100, 500],
+        index=1
+    )
+
+    tab1, tab2 = st.tabs(
+        [
+            "Documents Table",
+            "Entities Table"
+        ]
+    )
+
+    with tab1:
+
+        documents_df = get_documents(limit)
+
+        st.dataframe(
+            documents_df,
+            hide_index=True
+        )
+
+    with tab2:
+
+        entities_df = get_entities(limit)
+
+        st.dataframe(
+            entities_df,
+            hide_index=True
+        )
+
+    st.caption(
+        "This database preview shows a limited "
+        "number of stored records."
+    )
+
 
     
 
