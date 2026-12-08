@@ -1577,63 +1577,6 @@ elif page == "Intelligent Search":
                 "Some journals could not be prepared. "
                 "Search coverage may be incomplete."
             )
-```
-
-No changes are required in:
-
-- `database.py`
-- `indexing.py`
-- `search.py`
-- `similarity.py`
-- `requirements.txt`
-
-This is a straightforward automatic indexing solution using the functions we have already implemented.
-
-## 3. How the system will behave afterwards
-
-<box border radius="lg" padding={3} gap={2}>
-  <box background="surface-secondary" radius="md" padding={3} align="center">
-    **User opens Intelligent Search**
-  </box>
-  <box align="center"><icon name="arrow-down" color="secondary"/></box>
-  <box border radius="md" padding={3} align="center">
-    **Check existing search index**
-  </box>
-  <box align="center"><icon name="arrow-down" color="secondary"/></box>
-  <grid columns={2}>
-    <grid-item>
-      <box border radius="md" padding={3} align="center">
-        <icon name="database" size="xl"/>
-        **Missing records**
-        <caption>Automatically perform NER and indexing</caption>
-      </box>
-    </grid-item>
-    <grid-item>
-      <box border radius="md" padding={3} align="center">
-        <icon name="check-circle" color="success" size="xl"/>
-        **Already indexed**
-        <caption>Skip unnecessary processing</caption>
-      </box>
-    </grid-item>
-  </grid>
-  <box align="center"><icon name="arrow-down" color="secondary"/></box>
-  <box border radius="md" padding={3} align="center">
-    <icon name="search" size="xl"/>
-    **Intelligent Search ready**
-    <caption>Exact · Fuzzy · Abbreviation · Semantic</caption>
-  </box>
-</box>
-
-## 4. One remaining concern
-
-Automatically processing all 18,013 journals with spaCy may be slow on Streamlit Cloud. Its local SQLite storage may also reset after redeployment.
-
-For our final submission, I would prefer shipping a **pre-built journal entity index** with the application, so that users can search immediately without processing thousands of documents at startup.
-
-The automatic indexing code above is an interim solution and has not been tested on your deployment.
-
-**For now, test indexing 100 journals manually before applying the automatic indexing code.** We need to confirm that our indexing and retrieval algorithms work before processing the entire dataset.
-
     st.caption(
         "Discover relevant academic documents "
         "through people, organisations, locations "
