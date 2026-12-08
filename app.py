@@ -47,6 +47,8 @@ from modules.search import (
     ENTITY_NAMES
 )
 
+from modules.similarity import suggest_entities
+
 # Page configuration
 st.set_page_config(
     page_title="Journal and Article DMS",
