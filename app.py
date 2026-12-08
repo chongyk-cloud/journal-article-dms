@@ -1692,6 +1692,86 @@ elif page == "Intelligent Search":
             else criteria["entity_type"]
         )
 
+       
+requested_query = query
+
+total_results = count_matching_documents(
+    query,
+    entity_type,
+    document_type
+)
+
+# Automatically find related entities
+# when exact matching fails
+if total_results == 0:
+
+    st.info(
+        f'No exact matches for "{requested_query}". '
+        "Looking for related entities..."
+    )
+
+    try:
+
+        with st.spinner(
+            "Finding related academic information..."
+        ):
+
+            suggestions = suggest_entities(
+                query=requested_query,
+                entity_type=entity_type,
+                document_type=document_type,
+                top_k=5
+            )
+
+    except Exception as error:
+
+        suggestions = []
+
+        st.warning(
+            "Related-entity search is temporarily unavailable."
+        )
+
+        print("Similarity search error:", error)
+
+    if suggestions:
+
+        st.subheader("Related Entities")
+
+        def reset_result_page():
+            st.session_state["search_page_number"] = 1
+
+        selected_suggestion = st.selectbox(
+            "Explore a related entity",
+            options=list(range(len(suggestions))),
+            format_func=lambda i: (
+                suggestions[i]["Entity"]
+                + " — "
+                + ENTITY_NAMES.get(
+                    suggestions[i]["Type"],
+                    suggestions[i]["Type"]
+                )
+            ),
+            key=(
+                f"related_{requested_query}_"
+                f"{document_type}_{entity_type}"
+            ),
+            on_change=reset_result_page
+        )
+
+        chosen = suggestions[selected_suggestion]
+
+        # Use the related entity for document retrieval
+        query = chosen["Entity"]
+        entity_type = chosen["Type"]
+
+        st.success(
+            f'Showing documents related to "{query}"'
+        )
+
+        st.caption(
+            f'Search method: {chosen["Method"]}'
+        )
+
         total_results = count_matching_documents(
             query,
             entity_type,
@@ -1725,9 +1805,9 @@ elif page == "Intelligent Search":
         if total_results == 0:
 
             st.info(
-                "No documents containing this exact "
-                "entity were found."
-            )
+    "No sufficiently relevant documents were found. "
+    "Try another query or broaden your filters."
+)
 
             st.write(
                 "Try another entity, check your "
