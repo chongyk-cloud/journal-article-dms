@@ -47,7 +47,8 @@ from modules.search import (
     ENTITY_NAMES
 )
 
-from modules.similarity import suggest_entities
+from modules.similarity import suggest_entities, is_topic_query
+from modules.index_upgrade import refresh_index
 
 # Page configuration
 st.set_page_config(
@@ -81,16 +82,37 @@ nlp = load_model()
 
 
 @st.cache_resource
-def load_academic_matcher(_nlp, dataset):
+def load_academic_matcher(_nlp, dataset, original_dataset):
 
-    return build_matcher(_nlp, dataset)
+    return build_matcher(_nlp, dataset, original_dataset)
 
 
 academic_matcher = load_academic_matcher(
     nlp,
-    df
+    df,
+    raw_df
 )
 init_database()
+
+def prepare_search_index(include_journals):
+    progress_slot = st.empty()
+
+    def show_progress(current, total):
+        if total:
+            progress_slot.progress(current / total, text=f"Updating academic library: {current:,} / {total:,}")
+
+    try:
+        result = refresh_index(df, nlp, academic_matcher, include_journals, show_progress)
+    except Exception as error:
+        st.error("The academic library could not be prepared. Check the app logs.")
+        print("Index refresh error:", error)
+        st.stop()
+    finally:
+        progress_slot.empty()
+    if result["failed"]:
+        st.warning("Some documents could not be updated. Search coverage may be incomplete.")
+        print("Index refresh errors:", result["errors"][:5])
+
 
 # Sidebar navigation
 st.sidebar.title("📚 Journal and Article DMS")
@@ -396,8 +418,7 @@ elif page == "Journal Library":
             st.subheader("Named Entity Recognition")
 
             st.caption(
-                "Automatically extracted entities using "
-                "hybrid statistical and rule-based NER.")
+                "Academic entities derived from structured journal metadata.")
 
             doc = recognize_entities(
     nlp,
@@ -427,10 +448,7 @@ elif page == "Journal Library":
 
             st.subheader("Highlighted Document")
 
-            html = displacy.render(
-            doc,
-            style="ent",
-            options={"colors": ENTITY_COLORS})
+            html = highlight_document(selected["Document_Text"], entities)
 
             st.components.v1.html(
                 html,
@@ -443,7 +461,7 @@ elif page == "Journal Library":
             if entities:
 
                 st.dataframe(
-                    pd.DataFrame(entities),
+                    pd.DataFrame(entities)[["Entity", "Type", "Description"]],
                     hide_index=True
                 )
 
@@ -471,7 +489,7 @@ elif page == "Named Entity Recognition":
 
     st.subheader("Academic Entity Dictionary")
 
-    dictionary_stats = get_dictionary_statistics(df)
+    dictionary_stats = get_dictionary_statistics(df, raw_df)
 
     st.dataframe(
         dictionary_stats,
@@ -1099,6 +1117,7 @@ elif page == "Database Management":
 elif page == "My Articles":
 
     st.title("My Articles")
+    prepare_search_index(include_journals=False)
 
     st.caption(
         "Upload, organise and explore "
@@ -1535,48 +1554,7 @@ elif page == "Intelligent Search":
 
     st.title("Intelligent Search")
     
-    # Automatically prepare the journal search index
-    indexed_ids = get_indexed_document_ids()
-
-    remaining = int(
-        (~df["Document_ID"].isin(indexed_ids)).sum()
-    )
-
-    if remaining > 0:
-
-        progress = st.progress(
-            0.0,
-            text="Preparing academic search library..."
-        )
-
-        def update_search_progress(current, total):
-
-            if total > 0:
-
-                progress.progress(
-                    current / total,
-                    text=(
-                        f"Preparing academic library: "
-                        f"{current:,} / {total:,}"
-                    )
-                )
-
-        result = index_journals(
-            df,
-            nlp,
-            academic_matcher,
-            batch_size=remaining,
-            progress_callback=update_search_progress
-        )
-
-        progress.empty()
-
-        if result["failed"] > 0:
-
-            st.warning(
-                "Some journals could not be prepared. "
-                "Search coverage may be incomplete."
-            )
+    prepare_search_index(include_journals=True)
     st.caption(
         "Discover relevant academic documents "
         "through people, organisations, locations "
@@ -1743,82 +1721,59 @@ elif page == "Intelligent Search":
             document_type
         )
 
-        # Automatically find related entities
-        # when exact matching fails
-        if total_results == 0:
-
-            st.info(
-                f'No exact matches for "{requested_query}". '
-                "Looking for related entities..."
-            )
+        # Keep exact matches, but allow topic discovery even when exact matches exist.
+        topic_search = is_topic_query(requested_query) and entity_type in (None, "RESEARCH_FIELD")
+        if total_results == 0 or topic_search:
+            if total_results == 0:
+                st.info(f'No exact matches for "{requested_query}". Looking for related entities...')
 
             try:
-
-                with st.spinner(
-                    "Finding related academic information..."
-                ):
-
+                with st.spinner("Finding related academic information..."):
                     suggestions = suggest_entities(
                         query=requested_query,
                         entity_type=entity_type,
                         document_type=document_type,
                         top_k=5
                     )
-
             except Exception as error:
-
                 suggestions = []
-
-                st.warning(
-                    "Related-entity search is temporarily unavailable."
-                )
-
+                st.warning("Related-entity search is temporarily unavailable.")
                 print("Similarity search error:", error)
 
             if suggestions:
+                st.subheader("Related Academic Topics" if topic_search else "Related Entities")
+                options = []
+                for item in suggestions:
+                    count = count_matching_documents(item["Entity"], item["Type"], document_type)
+                    if count:
+                        options.append({**item, "Documents": count})
+                if options:
+                    # Keep a direct exact-match option when available.
+                    exact_option = {"Entity": requested_query, "Type": entity_type,
+                                    "Method": "Exact entity matching", "Documents": total_results}
+                    visible = ([exact_option] if total_results else []) + options
+                    st.dataframe(pd.DataFrame([
+                        {"Topic / Entity": x["Entity"], "Category": ENTITY_NAMES.get(x["Type"], x["Type"] or "All Categories"),
+                         "Matching documents": x["Documents"], "Reason": x["Method"]} for x in visible
+                    ]), hide_index=True, use_container_width=True)
 
-                st.subheader("Related Entities")
+                    def reset_result_page():
+                        st.session_state["search_page_number"] = 1
 
-                def reset_result_page():
-                    st.session_state["search_page_number"] = 1
-
-                selected_suggestion = st.selectbox(
-                    "Explore a related entity",
-                    options=list(range(len(suggestions))),
-                    format_func=lambda i: (
-                        suggestions[i]["Entity"]
-                        + " — "
-                        + ENTITY_NAMES.get(
-                            suggestions[i]["Type"],
-                            suggestions[i]["Type"]
-                        )
-                    ),
-                    key=(
-                        f"related_{requested_query}_"
-                        f"{document_type}_{entity_type}"
-                    ),
-                    on_change=reset_result_page
-                )
-
-                chosen = suggestions[selected_suggestion]
-
-                # Use the related entity for document retrieval
-                query = chosen["Entity"]
-                entity_type = chosen["Type"]
-
-                st.success(
-                    f'Showing documents related to "{query}"'
-                )
-
-                st.caption(
-                    f'Search method: {chosen["Method"]}'
-                )
-
-                total_results = count_matching_documents(
-                    query,
-                    entity_type,
-                    document_type
-                )
+                    selected_suggestion = st.selectbox(
+                        "Explore a topic or entity",
+                        options=list(range(len(visible))),
+                        # For an inferred broad topic prefer the best related research field.
+                        index=1 if topic_search and total_results and options else 0,
+                        format_func=lambda i: f'{visible[i]["Entity"]} — {ENTITY_NAMES.get(visible[i]["Type"], visible[i]["Type"] or "All Categories")}',
+                        key=f"related_v2_{requested_query}_{document_type}_{entity_type}",
+                        on_change=reset_result_page
+                    )
+                    chosen = visible[selected_suggestion]
+                    query = chosen["Entity"]
+                    entity_type = chosen["Type"]
+                    total_results = chosen["Documents"]
+                    st.caption(f'Showing documents for "{query}" · {chosen["Method"]}')
 
         # Check journal search coverage
         indexed_ids = get_indexed_document_ids()
