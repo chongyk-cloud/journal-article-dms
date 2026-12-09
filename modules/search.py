@@ -1,205 +1,123 @@
-
+"""Rank and retrieve indexed documents across multiple entity matches."""
 import pandas as pd
-
 from modules.database import get_connection
 
-# User-friendly entity category names
 ENTITY_NAMES = {
-    "JOURNAL": "Academic Journal",
-    "RESEARCH_FIELD": "Research Field",
-    "ORG": "Organisation",
-    "GPE": "Country or City",
-    "PERSON": "Person",
-    "DATE": "Date",
-    "LOC": "Location",
-    "NORP": "Nationality or Group",
-    "FAC": "Facility",
-    "EVENT": "Event",
-    "WORK_OF_ART": "Publication or Work",
-    "PRODUCT": "Product",
-    "LANGUAGE": "Language",
-    "LAW": "Law",
-    "TIME": "Time",
-    "MONEY": "Monetary Value",
-    "PERCENT": "Percentage",
-    "QUANTITY": "Quantity",
-    "ORDINAL": "Ordinal Number",
-    "CARDINAL": "Number"
+    'JOURNAL':'Academic Journal','RESEARCH_FIELD':'Research Field','ORG':'Organisation',
+    'GPE':'Country or City','PERSON':'Person','DATE':'Date','LOC':'Location',
+    'NORP':'Nationality or Group','FAC':'Facility','EVENT':'Event','WORK_OF_ART':'Publication or Work',
+    'PRODUCT':'Product','LANGUAGE':'Language','LAW':'Law','TIME':'Time','MONEY':'Monetary Value',
+    'PERCENT':'Percentage','QUANTITY':'Quantity','ORDINAL':'Ordinal Number','CARDINAL':'Number'
 }
 
-# 1. Construct search conditions
-def build_search_conditions(
-    query,
-    entity_type=None,
-    document_type=None
-):
 
-    conditions = [
-        "e.entity_text = ? COLLATE NOCASE"
-    ]
-
+def build_search_conditions(query, entity_type=None, document_type=None):
+    conditions = ['e.entity_text = ? COLLATE NOCASE']
     params = [query.strip()]
-
     if entity_type:
-
-        conditions.append(
-            "e.entity_type = ?"
-        )
-
-        params.append(entity_type)
-
+        conditions.append('e.entity_type = ?'); params.append(entity_type)
     if document_type:
+        conditions.append('d.document_type = ?'); params.append(document_type)
+    return ' AND '.join(conditions), params
 
-        conditions.append(
-            "d.document_type = ?"
-        )
 
-        params.append(document_type)
-
-    return " AND ".join(conditions), params
-
-# 2. Count matching documents
-def count_matching_documents(
-    query,
-    entity_type=None,
-    document_type=None
-):
-
-    conditions, params = build_search_conditions(
-        query,
-        entity_type,
-        document_type
-    )
-
+def count_matching_documents(query, entity_type=None, document_type=None):
+    where, params = build_search_conditions(query,entity_type,document_type)
     with get_connection() as conn:
+        return conn.execute(f'''SELECT COUNT(DISTINCT d.document_id)
+            FROM documents d JOIN entities e ON d.document_id=e.document_id WHERE {where}''',params).fetchone()[0]
 
-        result = conn.execute(f"""
-            SELECT COUNT(DISTINCT d.document_id)
 
-            FROM documents d
-
-            INNER JOIN entities e
-                ON d.document_id = e.document_id
-
-            WHERE {conditions}
-        """, params).fetchone()
-
-    return result[0]
-
-# 3. Search documents using recognised entities
-def search_documents(
-    query,
-    entity_type=None,
-    document_type=None,
-    limit=10,
-    offset=0
-):
-
+def search_documents(query, entity_type=None, document_type=None, limit=10, offset=0):
     if not query.strip():
         return pd.DataFrame()
-
-    conditions, params = build_search_conditions(
-        query,
-        entity_type,
-        document_type
-    )
-
+    where, params = build_search_conditions(query,entity_type,document_type)
     with get_connection() as conn:
+        return pd.read_sql_query(f'''SELECT d.document_id AS Document_ID,d.title AS Title,
+            d.document_type AS "Document Type",d.publisher AS Publisher,d.country AS Country,
+            COUNT(e.entity_id) AS Matches,GROUP_CONCAT(DISTINCT e.entity_type) AS "Entity Types"
+            FROM documents d JOIN entities e ON d.document_id=e.document_id WHERE {where}
+            GROUP BY d.document_id,d.title,d.document_type,d.publisher,d.country
+            ORDER BY Matches DESC,d.title COLLATE NOCASE,d.document_id LIMIT ? OFFSET ?''',conn,params=params+[limit,offset])
 
-        results = pd.read_sql_query(f"""
-            SELECT
-                d.document_id AS "Document_ID",
-                d.title AS "Title",
-                d.document_type AS "Document Type",
-                d.publisher AS "Publisher",
-                d.country AS "Country",
 
-                COUNT(e.entity_id) AS "Matches",
-
-                GROUP_CONCAT(
-                    DISTINCT e.entity_type
-                ) AS "Entity Types"
-
-            FROM documents d
-
-            INNER JOIN entities e
-                ON d.document_id = e.document_id
-
-            WHERE {conditions}
-
-            GROUP BY
-                d.document_id,
-                d.title,
-                d.document_type,
-                d.publisher,
-                d.country
-
-            ORDER BY
-                COUNT(e.entity_id) DESC,
-                d.title COLLATE NOCASE,
-                d.document_id
-
-            LIMIT ? OFFSET ?
-
-        """, conn, params=(
-            params + [limit, offset]
-        ))
-
-    return results
-
-# 4. Retrieve matched entity positions
-def get_matching_entities(
-    document_id,
-    query,
-    entity_type=None
-):
-
-    sql = """
-        SELECT
-            entity_text AS "Entity",
-            entity_type AS "Type",
-            start_char AS "Start",
-            end_char AS "End"
-
-        FROM entities
-
-        WHERE document_id = ?
-
-        AND entity_text = ? COLLATE NOCASE
-    """
-
-    params = [
-        document_id,
-        query.strip()
-    ]
-
+def get_matching_entities(document_id,query,entity_type=None):
+    sql = '''SELECT entity_text AS Entity,entity_type AS Type,start_char AS Start,end_char AS End
+        FROM entities WHERE document_id=? AND entity_text=? COLLATE NOCASE'''
+    params=[document_id,query.strip()]
     if entity_type:
-
-        sql += " AND entity_type = ?"
-
-        params.append(entity_type)
-
-    sql += " ORDER BY start_char"
-
+        sql+=' AND entity_type=?'; params.append(entity_type)
     with get_connection() as conn:
+        return pd.read_sql_query(sql+' ORDER BY start_char',conn,params=params)
 
-        return pd.read_sql_query(
-            sql,
-            conn,
-            params=params
-        )
 
-# 5. Retrieve available entity categories
 def get_search_entity_types():
-
     with get_connection() as conn:
+        return [r[0] for r in conn.execute('SELECT DISTINCT entity_type FROM entities ORDER BY entity_type')]
 
-        rows = conn.execute("""
-            SELECT DISTINCT entity_type
 
-            FROM entities
+def _matches_cte(matches):
+    # Search plans are small. Bound SQL values preserve the exact indexed entity label.
+    params=[]
+    values=[]
+    for m in matches:
+        values.append('(?,?,?,?,?)')
+        params.extend([m['Entity'],m['Type'],float(m['Score']),int(m['Exact']),m['Method']])
+    return 'WITH terms(name,kind,weight,is_exact,reason) AS (VALUES '+','.join(values)+')',params
 
-            ORDER BY entity_type
-        """).fetchall()
 
-    return [row[0] for row in rows]
+def _ranked_cte(matches, document_type=None):
+    cte,params=_matches_cte(matches)
+    scope='WHERE d.document_type = ?' if document_type else ''
+    if document_type:
+        params.append(document_type)
+    # Deduplicate occurrences and entity keys before ranking. Repetition cannot swamp relevance.
+    cte+=f''', hits AS (
+        SELECT e.document_id,t.name,t.kind,MAX(t.weight) AS weight,MAX(t.is_exact) AS is_exact,
+            COUNT(DISTINCT e.entity_id) AS occurrences
+        FROM terms t JOIN entities e ON e.entity_text=t.name COLLATE NOCASE AND e.entity_type=t.kind
+        JOIN documents d ON d.document_id=e.document_id {scope}
+        GROUP BY e.document_id,t.name COLLATE NOCASE,t.kind
+    ), ranked AS (
+        SELECT document_id,MAX(is_exact) AS exact_hit,MAX(weight) AS best_weight,
+            COUNT(*) AS distinct_hits,SUM(occurrences) AS occurrences,
+            GROUP_CONCAT(name, ' | ') AS matched_entities,
+            MAX(weight) + 0.015*MIN(COUNT(*)-1,4) AS rank_score
+        FROM hits GROUP BY document_id
+    )'''
+    return cte,params
+
+
+def count_ranked_documents(matches, document_type=None):
+    if not matches:
+        return 0,0
+    cte,params=_ranked_cte(matches,document_type)
+    with get_connection() as conn:
+        total,exact=conn.execute(cte+' SELECT COUNT(*), COALESCE(SUM(exact_hit),0) FROM ranked',params).fetchone()
+    return int(total),int(exact)
+
+
+def search_ranked_documents(matches, document_type=None, limit=10, offset=0):
+    if not matches:
+        return pd.DataFrame()
+    cte,params=_ranked_cte(matches,document_type)
+    with get_connection() as conn:
+        return pd.read_sql_query(cte+''' SELECT d.document_id AS Document_ID,d.title AS Title,
+            d.document_type AS "Document Type",d.publisher AS Publisher,d.country AS Country,
+            r.matched_entities AS "Matched entities",r.exact_hit AS "Exact",r.distinct_hits AS "Distinct matches",
+            r.occurrences AS "Occurrences",r.rank_score AS "Rank score"
+            FROM ranked r JOIN documents d ON d.document_id=r.document_id
+            ORDER BY r.exact_hit DESC,r.rank_score DESC,r.distinct_hits DESC,
+                d.title COLLATE NOCASE,d.document_id LIMIT ? OFFSET ?''',conn,params=params+[int(limit),int(offset)])
+
+
+def get_ranked_matching_entities(document_id,matches):
+    columns=['Entity','Type','Start','End','Reason','Exact','Score']
+    if not matches:
+        return pd.DataFrame(columns=columns)
+    cte,params=_matches_cte(matches)
+    with get_connection() as conn:
+        return pd.read_sql_query(cte+''' SELECT e.entity_text AS Entity,e.entity_type AS Type,
+            e.start_char AS Start,e.end_char AS End,t.reason AS Reason,t.is_exact AS Exact,t.weight AS Score
+            FROM terms t JOIN entities e ON e.entity_text=t.name COLLATE NOCASE AND e.entity_type=t.kind
+            WHERE e.document_id=? ORDER BY e.start_char,e.end_char''',conn,params=params+[document_id])
