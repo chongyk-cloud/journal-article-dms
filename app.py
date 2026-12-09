@@ -51,6 +51,7 @@ from modules.similarity import build_search_plan
 from modules.search import (count_ranked_documents, search_ranked_documents,
                             get_ranked_matching_entities)
 from modules.index_upgrade import refresh_index
+from modules.query_parser import interpret_query, eligible_journal_ids
 
 # Page configuration
 st.set_page_config(
@@ -1551,15 +1552,15 @@ elif page == "My Articles":
 
                     st.rerun()
 
-# Intelligent Search — V3
+# Intelligent Search — V3.1
 elif page == "Intelligent Search":
     st.title("Intelligent Search")
     prepare_search_index(include_journals=True)
-    st.caption("Find academic documents by entity, research topic or related meaning.")
+    st.caption("Search by topic, entity or natural-language request. Include a country, quartile or document type if needed.")
 
     with st.form("intelligent_search_v3"):
         query_input = st.text_input("What would you like to research?",
-            placeholder="e.g. plant, heart disease, AI, University of Oxford", max_chars=250)
+            placeholder="e.g. Q1 journals about plants in Japan", max_chars=250)
         c1,c2 = st.columns(2)
         with c1:
             scope = st.selectbox("Search in", ["All Documents","Journals","Articles"])
@@ -1577,50 +1578,83 @@ elif page == "Intelligent Search":
             entity_type = None if category=="All Categories" else category
             try:
                 with st.spinner("Discovering related academic information..."):
-                    plan = build_search_plan(query_input.strip(),entity_type,doc_type,top_k=8)
-                st.session_state["v3_search_plan"] = {"plan":plan,"scope":doc_type}
+                    interpreted = interpret_query(query_input, df["Country"].dropna().unique().tolist(), doc_type)
+                    doc_type = interpreted["scope"]
+                    topic = interpreted["topic"]
+                    if not topic and not (doc_type or any(interpreted["filters"].values())):
+                        raise ValueError("Enter a research topic, named entity or document filter.")
+                    if not topic and entity_type:
+                        raise ValueError("Enter a topic or choose All Categories for a filter-only search.")
+                    plan = (build_search_plan(topic,entity_type,doc_type,top_k=8) if topic else
+                            {"query":"", "expanded_query":"", "matches":[], "semantic_error":False})
+                st.session_state["v3_search_plan"] = {"plan":plan,"scope":doc_type,"interpreted":interpreted}
                 st.session_state["v3_search_run"] = st.session_state.get("v3_search_run",0)+1
+            except ValueError as exc:
+                st.warning(str(exc))
             except Exception as exc:
                 st.error("Search could not be completed. Please try again.")
                 print("Search plan error:",repr(exc))
 
     saved = st.session_state.get("v3_search_plan")
-    if not saved:
+    if not saved or "interpreted" not in saved:
         st.subheader("Explore your research interests")
         st.write("Search for a research subject, a journal, an institution, or a location. "
                  "Results can include related academic fields even when the exact phrase is absent.")
-        st.caption("Try: plant · heart disease · online security · AI · United Kingdom")
+        st.caption("Try: Q1 journals about plants in Japan · AI journals in Malaysia · Articles mentioning Google · United Kingdom")
     else:
         plan, doc_type = saved["plan"], saved["scope"]
         run = st.session_state.get("v3_search_run",0)
-        query = plan["query"]
+        interpreted = saved["interpreted"]
+        filters = interpreted["filters"]
+        query = interpreted["original"]
+        topic = interpreted["topic"]
+        filter_only = not topic
+        country = filters["country"]
+        quartile = filters["quartile"]
+        ids = eligible_journal_ids(df, quartile)
+        retrieval = {"country": country, "eligible_ids": ids, "filter_only": filter_only}
         matches = plan["matches"]
         st.divider()
         st.subheader(f'Search results for "{query}"')
-        if plan["expanded_query"].casefold()!=query.casefold():
-            st.caption(f'Interpreted as: {plan["expanded_query"]}')
+        # Display what the parser understood, not model internals.
+        criteria = []
+        if topic:
+            criteria.append(f'Topic / entity: {plan["expanded_query"]}')
+        if doc_type:
+            criteria.append(f'Documents: {doc_type}s')
+        if country:
+            criteria.append(f'Country: {country}')
+        if quartile:
+            criteria.append(f'Quartile: {quartile}')
+        if criteria:
+            st.write("**Understood search:** " + " · ".join(criteria))
+        for warning in interpreted["warnings"]:
+            st.caption(warning)
         if plan["semantic_error"]:
             st.warning("Semantic matching is unavailable. Exact, spelling and indexed topic relationships are still used.")
         indexed_ids=get_indexed_document_ids()
         indexed_count=int(df["Document_ID"].isin(indexed_ids).sum())
         if doc_type!="Article" and indexed_count<len(df):
             st.caption(f"Search covers {indexed_count:,} of {len(df):,} journal records.")
-        if not matches:
+        if not matches and not filter_only:
             st.info("No sufficiently relevant indexed entities were found. Try a different topic or broaden your filters.")
         else:
-            total_all,exact_all=count_ranked_documents(matches,doc_type)
+            total_all,exact_all=count_ranked_documents(matches,doc_type,**retrieval)
             if total_all==0:
-                st.info("No matching documents remain in the library. Please search again.")
+                st.info("No documents satisfy the interpreted topic and all selected filters. Try a broader query or remove a filter.")
             else:
-                m1,m2,m3=st.columns(3)
-                m1.metric("Matching documents",f"{total_all:,}")
-                m2.metric("Exact matches",f"{exact_all:,}")
-                m3.metric("Related-only matches",f"{total_all-exact_all:,}")
+                if filter_only:
+                    st.metric("Matching documents",f"{total_all:,}")
+                else:
+                    m1,m2,m3=st.columns(3)
+                    m1.metric("Matching documents",f"{total_all:,}")
+                    m2.metric("Exact matches",f"{exact_all:,}")
+                    m3.metric("Related-only matches",f"{total_all-exact_all:,}")
                 related=[m for m in matches if not m['Exact']]
                 exact=[m for m in matches if m['Exact']]
                 if related:
                     with st.expander("Related topics and entities",expanded=True):
-                        st.caption("Discovered from academic field names, semantic similarity and shared indexed research classifications.")
+                        st.caption("Discovered from academic field names, semantic similarity and shared indexed research classifications. All document results respect your filters; a suggested topic may have no matching documents under those filters.")
                         st.dataframe(pd.DataFrame([
                             {"Topic / Entity":m['Entity'],"Category":ENTITY_NAMES.get(m['Type'],m['Type']),
                              "Why suggested":m['Method']} for m in related
@@ -1644,7 +1678,7 @@ elif page == "Intelligent Search":
                     if chosen_topics:
                         active=([*exact] if mode=="All relevant documents" else [])+[related[i] for i in chosen_topics]
                         st.caption("Exact matches are retained in All relevant documents mode.")
-                total,_=count_ranked_documents(active,doc_type)
+                total,_=count_ranked_documents(active,doc_type,**retrieval)
                 if not total:
                     st.info("No documents match these selections.")
                 else:
@@ -1654,13 +1688,19 @@ elif page == "Intelligent Search":
                     page_key=f"v3_page_{run}_{mode}_{tuple((m['Entity'],m['Type']) for m in active)}_{pages}"
                     page_number=st.number_input("Results page",min_value=1,max_value=pages,step=1,key=page_key) if pages>1 else 1
                     offset=(int(page_number)-1)*page_size
-                    results=search_ranked_documents(active,doc_type,page_size,offset)
-                    st.caption(f"Showing {offset+1:,}–{offset+len(results):,} of {total:,} documents · ranked by relevance")
+                    results=search_ranked_documents(active,doc_type,page_size,offset,**retrieval)
+                    st.caption(f"Showing {offset+1:,}–{offset+len(results):,} of {total:,} documents · {'sorted by title' if filter_only else 'ranked by relevance'}")
                     if results.empty:
                         st.info("The collection has changed. Please search again.")
                     else:
                         display=results[["Title","Document Type","Matched entities","Exact"]].copy()
                         display["Match type"]=display.pop("Exact").map({1:"Exact",0:"Related"})
+                        if filter_only:
+                            display["Match type"]="Metadata / document filter"
+                        if doc_type != "Article":
+                            metadata=df.set_index("Document_ID")[["Country","Best Quartile"]]
+                            display["Country"]=results["Document_ID"].map(metadata["Country"]).fillna("")
+                            display["Quartile"]=results["Document_ID"].map(metadata["Best Quartile"]).fillna("")
                         st.dataframe(display,hide_index=True,use_container_width=True)
                         st.divider()
                         st.subheader("Document Viewer")
@@ -1679,6 +1719,8 @@ elif page == "Intelligent Search":
                             if document['country']:
                                 st.write("**Country:**",document['country'])
                             found=get_ranked_matching_entities(selection,active)
+                            if country or quartile:
+                                st.caption("Applied filters: " + " · ".join(x for x in [f"Country: {country}" if country else "", f"Quartile: {quartile}" if quartile else ""] if x))
                             if not found.empty:
                                 why=(found.groupby(['Entity','Type','Reason'],sort=False).size()
                                      .reset_index(name='Occurrences'))
