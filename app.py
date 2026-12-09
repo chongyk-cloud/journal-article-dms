@@ -52,13 +52,47 @@ from modules.search import (count_ranked_documents, search_ranked_documents,
                             get_ranked_matching_entities)
 from modules.index_upgrade import refresh_index
 from modules.query_parser import interpret_query, eligible_journal_ids
+from modules.article_intelligence import analyse_article
 
 # Page configuration
 st.set_page_config(
     page_title="Journal and Article DMS",
     page_icon="📚",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
+
+
+# V3.3: presentation layer only; use theme-aware colours for light and dark mode.
+st.markdown("""
+<style>
+.block-container {max-width: 1320px; padding-top: 2.4rem; padding-bottom: 4rem;}
+[data-testid="stSidebar"] [data-testid="stSidebarContent"] {padding-top: 1rem;}
+[data-testid="stSidebar"] [role="radiogroup"] {gap: .38rem;}
+[data-testid="stSidebar"] [role="radiogroup"] label {padding: .4rem .35rem; border-radius: .55rem;}
+[data-testid="stMetric"] {border: 1px solid rgba(128,128,128,.25); border-radius: .9rem; padding: .8rem 1rem;}
+[data-testid="stMetricValue"] {font-size: 1.85rem;}
+[data-testid="stForm"] {border-radius: .9rem;}
+.stButton button, .stDownloadButton button {border-radius: .6rem; min-height: 2.5rem;}
+.dms-hero {padding: 1.7rem 1.9rem; border-radius: 1.15rem; background: linear-gradient(120deg,#112b43,#175b67); color: #fff; margin-bottom: 1rem;}
+.dms-hero h1 {color: #fff !important; font-size: 2.05rem; margin: .35rem 0 .45rem; padding:0; line-height:1.2;}
+.dms-hero p {color:#d8ebee; font-size: 1rem; margin:0; max-width: 48rem;}
+.dms-kicker {font-size:.75rem; letter-spacing:.12em; text-transform:uppercase; color:#b6e4dc; font-weight:600;}
+[data-testid="stTabs"] button[role="tab"] {font-size:.95rem; padding: .5rem .15rem;}
+@media (max-width: 650px) {.block-container {padding-top:1.5rem;} .dms-hero {padding:1.15rem;} .dms-hero h1 {font-size:1.55rem;}}
+</style>
+""", unsafe_allow_html=True)
+
+
+def go_to_page(target):
+    st.session_state["dms_next_page"] = target
+
+
+def open_home_search(query):
+    query = query.strip()
+    if query:
+        st.session_state["dms_pending_query"] = query
+        go_to_page("Intelligent Search")
 
 
 @st.cache_data
@@ -118,13 +152,14 @@ def prepare_search_index(include_journals):
 
 
 # Sidebar navigation
-st.sidebar.title("📚 Journal and Article DMS")
+st.sidebar.title("Research Workspace")
+st.sidebar.caption("Journal & Article DMS · NLP-powered discovery")
 
 navigation = [
     "Home",
+    "Intelligent Search",
     "Journal Library",
-    "My Articles",
-    "Intelligent Search"
+    "My Articles"
 ]
 
 with st.sidebar.expander("Developer Tools"):
@@ -142,35 +177,87 @@ if show_developer_tools:
         "Database Management"
     ])
 
-page = st.sidebar.radio(
-    "Navigation",
-    navigation
-)
+# Navigation targets are set by recommendation buttons before the next run.
+if "dms_next_page" in st.session_state:
+    st.session_state["dms_navigation"] = st.session_state.pop("dms_next_page")
+if st.session_state.get("dms_navigation") not in navigation:
+    st.session_state["dms_navigation"] = "Home"
+page = st.sidebar.radio("Workspace", navigation, key="dms_navigation", format_func=lambda name: {
+    "Home": "⌂  Home", "Intelligent Search": "⌕  Intelligent Search", "Journal Library": "▤  Journal Library",
+    "My Articles": "▧  My Articles"}.get(name, name))
+st.sidebar.divider()
+st.sidebar.caption("Browse journal metadata, manage uploaded research and discover related academic topics.")
 
-# Dashboard
+def open_recommended_journal(document_id):
+    st.session_state["dms_next_page"] = "Journal Library"
+    st.session_state["dms_open_journal"] = document_id
+
+def open_recommended_article(document_id):
+    st.session_state["dms_open_article"] = document_id
+
+
+def open_home_article(document_id):
+    open_recommended_article(document_id)
+    go_to_page("My Articles")
+
+# Home — research workspace
 if page == "Home":
-    st.title("Journal and Article DMS")
-    st.caption("NLP-based Academic Document Management System")
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric("Total Journals", f"{len(df):,}")
-    col2.metric("Countries", df["Country"].nunique())
-    col3.metric("Publishers", df["Publisher"].nunique())
-
-    st.subheader("About the System")
-
-    st.write(
-        "An intelligent document management system "
-        "that uses Natural Language Processing to "
-        "manage, search and retrieve academic documents."
-    )
-
-    st.subheader("Top 10 Countries by Journal Count")
-
-    st.bar_chart(
-        df["Country"].value_counts().head(10)
-    )
+    st.markdown("""<div class="dms-hero"><div class="dms-kicker">Academic research workspace</div>
+    <h1>Discover, organise and connect research.</h1>
+    <p>Find relevant journals, manage your article collection and explore academic topics with natural language processing.</p></div>""", unsafe_allow_html=True)
+    with st.form("home_search"):
+        home_query = st.text_input("What would you like to research?", placeholder="e.g. Q1 journals about plants in Japan", max_chars=250)
+        home_submit = st.form_submit_button("Search academic documents", type="primary", use_container_width=True)
+    if home_submit:
+        if home_query.strip():
+            open_home_search(home_query)
+            st.rerun()
+        else:
+            st.warning("Enter a research topic or entity.")
+    st.caption("Try a topic, institution, country or natural-language request.")
+    articles_home = list_articles()
+    m1,m2,m3,m4 = st.columns(4)
+    m1.metric("Available journals", f"{len(df):,}")
+    m2.metric("Uploaded articles", f"{len(articles_home):,}")
+    m3.metric("Countries", f"{df['Country'].replace('', pd.NA).nunique():,}")
+    m4.metric("Publishers", f"{df['Publisher'].replace('', pd.NA).nunique():,}")
+    st.subheader("Your research tools")
+    a,b,c = st.columns(3)
+    with a:
+        st.markdown("**Intelligent Search**")
+        st.caption("Discover relevant topics and documents, even without an exact keyword match.")
+        st.button("Explore research", key="home_search_nav", on_click=go_to_page, args=("Intelligent Search",), use_container_width=True)
+    with b:
+        st.markdown("**Journal Library**")
+        st.caption("Browse academic journals, classifications, publishers and citation metrics.")
+        st.button("Browse journals", key="home_journal_nav", on_click=go_to_page, args=("Journal Library",), use_container_width=True)
+    with c:
+        st.markdown("**My Articles**")
+        st.caption("Upload, read and analyse your own PDF or TXT documents.")
+        st.button("Manage articles", key="home_article_nav", on_click=go_to_page, args=("My Articles",), use_container_width=True)
+    st.divider()
+    st.subheader("Explore research fields")
+    # Use real subject labels and counts, not a manually defined list of disciplines.
+    areas = df["Best Subject Area"].dropna().astype(str).str.strip()
+    areas = areas[areas != ""].value_counts().head(6)
+    cols=st.columns(3)
+    for i,(field,count) in enumerate(areas.items()):
+        with cols[i % 3]:
+            st.button(str(field), key=f"home_field_{i}", on_click=open_home_search, args=(str(field),), use_container_width=True)
+            st.caption(f"{count:,} journal records")
+    st.divider()
+    st.subheader("Recently added articles")
+    if articles_home:
+        for item in articles_home[:5]:
+            left,right=st.columns([4,1])
+            left.text(item["title"])
+            right.button("Open", key=f"home_open_{item['document_id']}", on_click=open_home_article, args=(item["document_id"],), use_container_width=True)
+    else:
+        st.info("Your article collection is empty. Upload your first PDF or TXT to start exploring.")
+        st.button("Upload an article", on_click=go_to_page, args=("My Articles",), key="home_upload")
+    with st.expander("About the dataset"):
+        st.caption("The journal library contains publication metadata, not full journal articles. My Articles contains user-uploaded documents.")
+        st.bar_chart(df["Country"].replace("",pd.NA).value_counts().head(10))
 
 
 # Journal Library
@@ -179,7 +266,7 @@ elif page == "Journal Library":
     st.title("Journal Library")
 
     st.caption(
-        "Browse, search and inspect academic journals."
+        "Explore journal metadata, filter by discipline and inspect publication metrics."
     )
 
     # ==============================
@@ -187,10 +274,20 @@ elif page == "Journal Library":
     # ==============================
 
     st.subheader("Search Journals")
+    recommended_id = st.session_state.pop("dms_open_journal", None)
+    if recommended_id:
+        target = df[df["Document_ID"] == recommended_id]
+        if not target.empty:
+            st.session_state["journal_title_query"] = str(target.iloc[0]["Title"])
+            st.session_state["journal_country_filter"] = "All Countries"
+            st.session_state["journal_quartile_filter"] = "All Quartiles"
+            st.session_state["journal_subject_filter"] = "All Research Fields"
+            st.session_state["journal_view_index"] = target.index[0]
 
     query = st.text_input(
         "Search journal title",
-        placeholder="Enter a journal title..."
+        placeholder="Enter a journal title...",
+        key="journal_title_query"
     )
 
     results = df[
@@ -206,7 +303,7 @@ elif page == "Journal Library":
     # 2. Journal Filters
     # ==============================
 
-    col1, col2 = st.columns(2)
+    col1, col2, col3 = st.columns(3)
 
     with col1:
 
@@ -219,7 +316,7 @@ elif page == "Journal Library":
 
         selected_country = st.selectbox(
             "Country",
-            countries
+            countries, key="journal_country_filter"
         )
 
     with col2:
@@ -233,8 +330,14 @@ elif page == "Journal Library":
 
         selected_quartile = st.selectbox(
             "Journal Quartile",
-            quartiles
+            quartiles, key="journal_quartile_filter"
         )
+
+    with col3:
+        subjects = ["All Research Fields"] + sorted({str(x) for x in df["Best Subject Area"].dropna() if str(x).strip()})
+        selected_subject = st.selectbox("Research field", subjects, key="journal_subject_filter")
+    if selected_subject != "All Research Fields":
+        results = results[results["Best Subject Area"] == selected_subject]
 
     if selected_country != "All Countries":
 
@@ -252,15 +355,16 @@ elif page == "Journal Library":
     # 3. Display Journal Records
     # ==============================
 
-    st.write(f"Found {len(results):,} journals")
+    st.subheader("Matching journals")
+    st.caption(f"{len(results):,} journal records match your filters.")
 
     st.dataframe(
         results[
             [
-                "Document_ID",
                 "Title",
                 "Country",
                 "Publisher",
+                "Best Subject Area",
                 "Best Quartile",
                 "SJR-index",
                 "CiteScore",
@@ -284,11 +388,14 @@ elif page == "Journal Library":
         # 4. Document Viewer
         # ==============================
 
-        st.subheader("Journal Document Viewer")
+        st.subheader("Journal details")
 
+        if st.session_state.get("journal_view_index") not in results.index:
+            st.session_state["journal_view_index"] = results.index[0]
         selected_index = st.selectbox(
             "Select a journal to view",
             options=results.index.tolist(),
+            key="journal_view_index",
             format_func=lambda i: (
                 f"{df.loc[i, 'Title']} "
                 f"({df.loc[i, 'Document_ID']})"
@@ -307,9 +414,9 @@ elif page == "Journal Library":
 
         tab1, tab2, tab3 = st.tabs(
             [
-                "Metadata",
-                "Document Text",
-                "Named Entities"
+                "Overview",
+                "Generated description",
+                "Key entities"
             ]
         )
 
@@ -1127,6 +1234,8 @@ elif page == "My Articles":
         "your academic document collection."
     )
 
+    st.caption("Select an article and open Research overview to discover topics, related articles and journals.")
+
     # Display messages after an update
     if "article_notice" in st.session_state:
 
@@ -1140,7 +1249,7 @@ elif page == "My Articles":
 
     with st.expander(
         "➕ Upload a Research Article",
-        expanded=True
+        expanded=not bool(list_articles())
     ):
 
         with st.form(
@@ -1231,9 +1340,15 @@ elif page == "My Articles":
         len(all_articles)
     )
 
+    recommended_article = st.session_state.pop("dms_open_article", None)
+    if recommended_article and any(a["document_id"] == recommended_article for a in all_articles):
+        st.session_state["article_title_query"] = ""
+        st.session_state["article_view_id"] = recommended_article
+
     search_query = st.text_input(
         "Search your articles",
-        placeholder="Enter article title or filename..."
+        placeholder="Enter article title or filename...",
+        key="article_title_query"
     )
 
     articles = list_articles(search_query)
@@ -1265,9 +1380,12 @@ elif page == "My Articles":
             for article in articles
         }
 
+        if st.session_state.get("article_view_id") not in article_map:
+            st.session_state["article_view_id"] = next(iter(article_map))
         selected_id = st.selectbox(
             "Select an article",
             options=list(article_map.keys()),
+            key="article_view_id",
             format_func=lambda article_id: (
                 article_map[article_id]["title"]
                 + " — "
@@ -1308,10 +1426,15 @@ elif page == "My Articles":
             f"Added: {article['created_at']} (UTC)"
         )
 
-        tab1, tab2, tab3 = st.tabs([
-            "Document",
-            "Key Entities",
-            "Details"
+        info1, info2, info3 = st.columns(3)
+        info1.metric("Words", f"{len(article['content'].split()):,}")
+        info2.metric("Recognised entities", f"{len(stored_entities):,}")
+        info3.metric("Entity categories", stored_entities["Type"].nunique() if not stored_entities.empty else 0)
+        tab4, tab1, tab2, tab3 = st.tabs([
+            "Research overview & recommendations",
+            "Read document",
+            "Key entities",
+            "Manage article"
         ])
 
         # ==============================
@@ -1552,24 +1675,94 @@ elif page == "My Articles":
 
                     st.rerun()
 
+        # Related Research — V3.2
+        with tab4:
+            st.subheader("Research overview")
+            st.caption("Analyse this article to reveal suggested research topics, key concepts, similar uploaded articles and relevant journals.")
+            # Session-local results avoid sending article text to a shared application cache.
+            # Recompute explicitly when the user wants to refresh the recommendations.
+            analysis_key = (selected_id, article["title"], tuple((a["document_id"], a["title"]) for a in all_articles))
+            previous = st.session_state.get("article_research_result")
+            if st.button("Analyse article & discover recommendations", type="primary", key=f"analyse_research_{selected_id}", use_container_width=True):
+                try:
+                    with st.spinner("Identifying research topics and related publications..."):
+                        result = analyse_article(article, stored_entities.to_dict("records"), df, raw_df)
+                    st.session_state["article_research_result"] = (analysis_key, result)
+                    previous = st.session_state["article_research_result"]
+                except Exception as error:
+                    st.session_state.pop("article_research_result", None)
+                    previous = None
+                    st.error("Research recommendations could not be prepared. Please try again.")
+                    print("Article intelligence error:", repr(error))
+            if previous is None or previous[0] != analysis_key:
+                st.info("Analysis has not been run for this article. Use the button above to generate recommendations.")
+                left, right = st.columns(2)
+                with left:
+                    st.markdown("**Suggested research topics**")
+                    st.caption("Academic fields and important concepts identified from the article.")
+                with right:
+                    st.markdown("**Related articles & journals**")
+                    st.caption("Similar uploaded articles and relevant journals from the library.")
+            else:
+                result = previous[1]
+                if result["semantic_error"]:
+                    st.caption("The semantic model is unavailable. Topic suggestions use text and recognised entities only.")
+                st.markdown("#### Suggested research topics")
+                if result["topics"]:
+                    st.dataframe(pd.DataFrame(result["topics"])[["Topic", "Evidence"]], hide_index=True, use_container_width=True)
+                else:
+                    st.info("No sufficiently supported academic topics were identified.")
+                st.markdown("#### Key concepts")
+                if result["keyphrases"]:
+                    st.write(" · ".join(result["keyphrases"]))
+                else:
+                    st.caption("Not enough repeated terms to identify key concepts.")
+                st.divider()
+                st.markdown("#### Related articles in your collection")
+                if result["articles"]:
+                    for item in result["articles"]:
+                        st.text(item["Article"])
+                        st.caption("Shared concepts: " + item["Shared concepts"])
+                        st.button("Open article", key=f"open_related_{item['Document_ID']}", on_click=open_recommended_article, args=(item["Document_ID"],))
+                elif not result["compared"]:
+                    st.info("Upload more articles to discover connections within your collection.")
+                else:
+                    st.info("No sufficiently similar articles were found.")
+                st.caption(f"Compared with {result['compared']} other articles (up to 200 most recent).")
+                st.divider()
+                st.markdown("#### Recommended journals")
+                st.caption("Based on matching academic classifications in the journal dataset, not publication acceptance or suitability guarantees.")
+                if result["journals"]:
+                    for item in result["journals"]:
+                        st.text(item["Journal"])
+                        st.caption(f"{item['Country']} · {item['Quartile']} · Matched fields: {item['Matched fields']}")
+                        st.button("View journal", key=f"open_journal_{item['Document_ID']}", on_click=open_recommended_journal, args=(item["Document_ID"],))
+                else:
+                    st.info("No journals could be recommended from the identified topics.")
+
 # Intelligent Search — V3.1
 elif page == "Intelligent Search":
     st.title("Intelligent Search")
     prepare_search_index(include_journals=True)
     st.caption("Search by topic, entity or natural-language request. Include a country, quartile or document type if needed.")
 
+    pending_query = st.session_state.pop("dms_pending_query", None)
+    if pending_query:
+        st.session_state["v33_search_query"] = pending_query
+        st.session_state["v33_search_scope"] = "All Documents"
+        st.session_state["v33_search_category"] = "All Categories"
     with st.form("intelligent_search_v3"):
         query_input = st.text_input("What would you like to research?",
-            placeholder="e.g. Q1 journals about plants in Japan", max_chars=250)
+            placeholder="e.g. Q1 journals about plants in Japan", max_chars=250, key="v33_search_query")
         c1,c2 = st.columns(2)
         with c1:
-            scope = st.selectbox("Search in", ["All Documents","Journals","Articles"])
+            scope = st.selectbox("Search in", ["All Documents","Journals","Articles"], key="v33_search_scope")
         with c2:
             category = st.selectbox("Entity category", ["All Categories"] + get_search_entity_types(),
-                format_func=lambda t: ENTITY_NAMES.get(t,t))
+                format_func=lambda t: ENTITY_NAMES.get(t,t), key="v33_search_category")
         submitted = st.form_submit_button("Search", type="primary", use_container_width=True)
 
-    if submitted:
+    if submitted or pending_query:
         st.session_state.pop("v3_search_plan", None)
         if not query_input.strip():
             st.warning("Please enter a topic or entity.")
@@ -1600,7 +1793,12 @@ elif page == "Intelligent Search":
         st.subheader("Explore your research interests")
         st.write("Search for a research subject, a journal, an institution, or a location. "
                  "Results can include related academic fields even when the exact phrase is absent.")
-        st.caption("Try: Q1 journals about plants in Japan · AI journals in Malaysia · Articles mentioning Google · United Kingdom")
+        st.caption("Try these example queries")
+        examples = ["Q1 journals about plants in Japan", "AI journals in Malaysia", "Articles mentioning Google", "United Kingdom"]
+        example_cols = st.columns(2)
+        for i, example in enumerate(examples):
+            with example_cols[i % 2]:
+                st.button(example, key=f"search_example_{i}", on_click=open_home_search, args=(example,), use_container_width=True)
     else:
         plan, doc_type = saved["plan"], saved["scope"]
         run = st.session_state.get("v3_search_run",0)
@@ -1701,6 +1899,7 @@ elif page == "Intelligent Search":
                             metadata=df.set_index("Document_ID")[["Country","Best Quartile"]]
                             display["Country"]=results["Document_ID"].map(metadata["Country"]).fillna("")
                             display["Quartile"]=results["Document_ID"].map(metadata["Best Quartile"]).fillna("")
+                        st.subheader("Matching documents")
                         st.dataframe(display,hide_index=True,use_container_width=True)
                         st.divider()
                         st.subheader("Document Viewer")
