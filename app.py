@@ -174,7 +174,8 @@ if show_developer_tools:
     navigation.extend([
         "Data Preprocessing",
         "Named Entity Recognition",
-        "Database Management"
+        "Database Management",
+        "Model Evaluation"
     ])
 
 # Navigation targets are set by recommendation buttons before the next run.
@@ -1947,3 +1948,9 @@ elif page == "Intelligent Search":
                                     if original:
                                         st.download_button("Download original file",original['file_data'],
                                             file_name=original['file_name'],mime=original['mime_type'],key='v3_download_original')
+
+
+# Model Evaluation — V3.4
+elif page == "Model Evaluation":
+    from modules.evaluation import render_evaluation
+    render_evaluation(nlp, academic_matcher, df, raw_df, prepare_search_index)
