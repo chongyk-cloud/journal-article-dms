@@ -129,7 +129,7 @@ def search_ranked_documents(matches, document_type=None, limit=10, offset=0, *, 
                 d.document_type AS "Document Type",d.publisher AS Publisher,d.country AS Country,
                 '' AS "Matched entities",0 AS "Exact",0 AS "Distinct matches",
                 0 AS "Occurrences",0.0 AS "Rank score" FROM documents d {where}
-                ORDER BY d.title COLLATE NOCASE,d.document_id LIMIT ? OFFSET ?''',conn,params+[int(limit),int(offset)])
+                ORDER BY d.title COLLATE NOCASE,d.document_id LIMIT ? OFFSET ?''',conn,params=params+[int(limit),int(offset)])
     cte,params=_ranked_cte(matches,document_type,country,eligible_ids)
     with get_connection() as conn:
         return pd.read_sql_query(cte+''' SELECT d.document_id AS Document_ID,d.title AS Title,
