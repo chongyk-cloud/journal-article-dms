@@ -47,7 +47,9 @@ from modules.search import (
     ENTITY_NAMES
 )
 
-from modules.similarity import suggest_entities, is_topic_query
+from modules.similarity import build_search_plan
+from modules.search import (count_ranked_documents, search_ranked_documents,
+                            get_ranked_matching_entities)
 from modules.index_upgrade import refresh_index
 
 # Page configuration
@@ -1549,565 +1551,158 @@ elif page == "My Articles":
 
                     st.rerun()
 
-# Intelligent Search
+# Intelligent Search — V3
 elif page == "Intelligent Search":
-
     st.title("Intelligent Search")
-    
     prepare_search_index(include_journals=True)
-    st.caption(
-        "Discover relevant academic documents "
-        "through people, organisations, locations "
-        "and research fields."
-    )
+    st.caption("Find academic documents by entity, research topic or related meaning.")
 
-    # ==============================
-    # 1. Search Interface
-    # ==============================
+    with st.form("intelligent_search_v3"):
+        query_input = st.text_input("What would you like to research?",
+            placeholder="e.g. plant, heart disease, AI, University of Oxford", max_chars=250)
+        c1,c2 = st.columns(2)
+        with c1:
+            scope = st.selectbox("Search in", ["All Documents","Journals","Articles"])
+        with c2:
+            category = st.selectbox("Entity category", ["All Categories"] + get_search_entity_types(),
+                format_func=lambda t: ENTITY_NAMES.get(t,t))
+        submitted = st.form_submit_button("Search", type="primary", use_container_width=True)
 
-    with st.form("intelligent_search_form"):
-
-        search_query = st.text_input(
-            "What are you looking for?",
-            placeholder=(
-                "e.g. Malaysia, Nature Portfolio, "
-                "Artificial Intelligence"
-            )
-        )
-
-        col1, col2 = st.columns(2)
-
-        with col1:
-
-            search_scope = st.selectbox(
-                "Search in",
-                [
-                    "All Documents",
-                    "Journals",
-                    "Articles"
-                ]
-            )
-
-        with col2:
-
-            available_types = [
-                "All Categories"
-            ] + get_search_entity_types()
-
-            selected_entity_type = st.selectbox(
-                "Entity Category",
-                available_types,
-                format_func=lambda value: (
-                    ENTITY_NAMES.get(value, value)
-                )
-            )
-
-        submitted = st.form_submit_button(
-            "Search",
-            type="primary",
-            use_container_width=True
-        )
-
-    # Save submitted search criteria
     if submitted:
-
-        if not search_query.strip():
-
-            st.session_state.pop(
-                "entity_search_criteria",
-                None
-            )
-
-            st.warning(
-                "Please enter an entity to search."
-            )
-
+        st.session_state.pop("v3_search_plan", None)
+        if not query_input.strip():
+            st.warning("Please enter a topic or entity.")
         else:
-
-            st.session_state[
-                "entity_search_criteria"
-            ] = {
-                "query": search_query.strip(),
-                "scope": search_scope,
-                "entity_type": selected_entity_type
-            }
-
-            st.session_state[
-                "search_page_number"
-            ] = 1
-
-    st.divider()
-
-    # ==============================
-    # 2. Initial Search Guidance
-    # ==============================
-
-    if "entity_search_criteria" not in st.session_state:
-
-        st.subheader("Explore Academic Documents")
-
-        col1, col2, col3 = st.columns(3)
-
-        with col1:
-
-            st.markdown("#### Research Fields")
-
-            st.write(
-                "Find documents related to "
-                "specific academic disciplines."
-            )
-
-            st.caption(
-                "Example: Molecular Biology"
-            )
-
-        with col2:
-
-            st.markdown("#### Organisations")
-
-            st.write(
-                "Discover publications associated "
-                "with publishers and institutions."
-            )
-
-            st.caption(
-                "Example: Nature Portfolio"
-            )
-
-        with col3:
-
-            st.markdown("#### Locations")
-
-            st.write(
-                "Find journals and articles "
-                "associated with countries or cities."
-            )
-
-            st.caption(
-                "Example: United Kingdom"
-            )
-
-    else:
-
-        # ==============================
-        # 3. Retrieve Search Results
-        # ==============================
-
-        criteria = st.session_state[
-            "entity_search_criteria"
-        ]
-
-        query = criteria["query"]
-
-        document_type = {
-            "All Documents": None,
-            "Journals": "Journal",
-            "Articles": "Article"
-        }[criteria["scope"]]
-
-        entity_type = (
-            None
-            if criteria["entity_type"]
-            == "All Categories"
-            else criteria["entity_type"]
-        )
-
-       
-        requested_query = query
-
-        total_results = count_matching_documents(
-            query,
-            entity_type,
-            document_type
-        )
-
-        # Keep exact matches, but allow topic discovery even when exact matches exist.
-        topic_search = is_topic_query(requested_query) and entity_type in (None, "RESEARCH_FIELD")
-        if total_results == 0 or topic_search:
-            if total_results == 0:
-                st.info(f'No exact matches for "{requested_query}". Looking for related entities...')
-
+            doc_type = {"All Documents":None,"Journals":"Journal","Articles":"Article"}[scope]
+            entity_type = None if category=="All Categories" else category
             try:
-                with st.spinner("Finding related academic information..."):
-                    suggestions = suggest_entities(
-                        query=requested_query,
-                        entity_type=entity_type,
-                        document_type=document_type,
-                        top_k=5
-                    )
-            except Exception as error:
-                suggestions = []
-                st.warning("Related-entity search is temporarily unavailable.")
-                print("Similarity search error:", error)
+                with st.spinner("Discovering related academic information..."):
+                    plan = build_search_plan(query_input.strip(),entity_type,doc_type,top_k=8)
+                st.session_state["v3_search_plan"] = {"plan":plan,"scope":doc_type}
+                st.session_state["v3_search_run"] = st.session_state.get("v3_search_run",0)+1
+            except Exception as exc:
+                st.error("Search could not be completed. Please try again.")
+                print("Search plan error:",repr(exc))
 
-            if suggestions:
-                st.subheader("Related Academic Topics" if topic_search else "Related Entities")
-                options = []
-                for item in suggestions:
-                    count = count_matching_documents(item["Entity"], item["Type"], document_type)
-                    if count:
-                        options.append({**item, "Documents": count})
-                if options:
-                    # Keep a direct exact-match option when available.
-                    exact_option = {"Entity": requested_query, "Type": entity_type,
-                                    "Method": "Exact entity matching", "Documents": total_results}
-                    visible = ([exact_option] if total_results else []) + options
-                    st.dataframe(pd.DataFrame([
-                        {"Topic / Entity": x["Entity"], "Category": ENTITY_NAMES.get(x["Type"], x["Type"] or "All Categories"),
-                         "Matching documents": x["Documents"], "Reason": x["Method"]} for x in visible
-                    ]), hide_index=True, use_container_width=True)
-
-                    def reset_result_page():
-                        st.session_state["search_page_number"] = 1
-
-                    selected_suggestion = st.selectbox(
-                        "Explore a topic or entity",
-                        options=list(range(len(visible))),
-                        # For an inferred broad topic prefer the best related research field.
-                        index=1 if topic_search and total_results and options else 0,
-                        format_func=lambda i: f'{visible[i]["Entity"]} — {ENTITY_NAMES.get(visible[i]["Type"], visible[i]["Type"] or "All Categories")}',
-                        key=f"related_v2_{requested_query}_{document_type}_{entity_type}",
-                        on_change=reset_result_page
-                    )
-                    chosen = visible[selected_suggestion]
-                    query = chosen["Entity"]
-                    entity_type = chosen["Type"]
-                    total_results = chosen["Documents"]
-                    st.caption(f'Showing documents for "{query}" · {chosen["Method"]}')
-
-        # Check journal search coverage
-        indexed_ids = get_indexed_document_ids()
-
-        indexed_count = int(
-            df["Document_ID"].isin(indexed_ids).sum()
-        )
-
-        if (
-            document_type != "Article"
-            and indexed_count < len(df)
-        ):
-
-            st.caption(
-                f"Search currently covers "
-                f"{indexed_count:,} of {len(df):,} "
-                f"journal records."
-            )
-
+    saved = st.session_state.get("v3_search_plan")
+    if not saved:
+        st.subheader("Explore your research interests")
+        st.write("Search for a research subject, a journal, an institution, or a location. "
+                 "Results can include related academic fields even when the exact phrase is absent.")
+        st.caption("Try: plant · heart disease · online security · AI · United Kingdom")
+    else:
+        plan, doc_type = saved["plan"], saved["scope"]
+        run = st.session_state.get("v3_search_run",0)
+        query = plan["query"]
+        matches = plan["matches"]
+        st.divider()
         st.subheader(f'Search results for "{query}"')
-
-        # ==============================
-        # 4. No Exact Match
-        # ==============================
-
-        if total_results == 0:
-
-            st.info(
-                "No sufficiently relevant documents were found. "
-                "Try another query or broaden your filters."
-            )
-
-            st.write(
-                "Try another entity, check your "
-                "spelling or broaden your filters."
-            )
-
-        # ==============================
-        # 5. Matching Documents
-        # ==============================
-
+        if plan["expanded_query"].casefold()!=query.casefold():
+            st.caption(f'Interpreted as: {plan["expanded_query"]}')
+        if plan["semantic_error"]:
+            st.warning("Semantic matching is unavailable. Exact, spelling and indexed topic relationships are still used.")
+        indexed_ids=get_indexed_document_ids()
+        indexed_count=int(df["Document_ID"].isin(indexed_ids).sum())
+        if doc_type!="Article" and indexed_count<len(df):
+            st.caption(f"Search covers {indexed_count:,} of {len(df):,} journal records.")
+        if not matches:
+            st.info("No sufficiently relevant indexed entities were found. Try a different topic or broaden your filters.")
         else:
-
-            st.success(
-                f"Found {total_results:,} "
-                f"matching documents."
-            )
-
-            page_size = 10
-
-            total_pages = (
-                total_results + page_size - 1
-            ) // page_size
-
-            # Reset invalid page numbers
-            current_page = st.session_state.get(
-                "search_page_number",
-                1
-            )
-
-            if current_page > total_pages:
-
-                st.session_state[
-                    "search_page_number"
-                ] = 1
-
-            if total_pages > 1:
-
-                page_number = st.number_input(
-                    "Results page",
-                    min_value=1,
-                    max_value=total_pages,
-                    step=1,
-                    key="search_page_number"
-                )
-
+            total_all,exact_all=count_ranked_documents(matches,doc_type)
+            if total_all==0:
+                st.info("No matching documents remain in the library. Please search again.")
             else:
-
-                page_number = 1
-
-            offset = (
-                page_number - 1
-            ) * page_size
-
-            results = search_documents(
-                query=query,
-                entity_type=entity_type,
-                document_type=document_type,
-                limit=page_size,
-                offset=offset
-            )
-
-            st.caption(
-                f"Showing results "
-                f"{offset + 1:,}–"
-                f"{offset + len(results):,} "
-                f"of {total_results:,}"
-            )
-
-            if results.empty:
-
-                st.info(
-                    "The document collection has changed. "
-                    "Please search again."
-                )
-
-            else:
-
-                # User-friendly result table
-                display_results = results[
-                    [
-                        "Title",
-                        "Document Type",
-                        "Publisher",
-                        "Country",
-                        "Matches",
-                        "Entity Types"
-                    ]
-                ].copy()
-
-                display_results["Entity Types"] = (
-                    display_results["Entity Types"].apply(
-                        lambda labels: ", ".join(
-                            ENTITY_NAMES.get(label, label)
-                            for label in labels.split(",")
-                        )
-                    )
-                )
-
-                st.dataframe(
-                    display_results,
-                    hide_index=True,
-                    use_container_width=True
-                )
-
-                st.divider()
-
-                # ==============================
-                # 6. Select Matching Document
-                # ==============================
-
-                st.subheader("Document Viewer")
-
-                document_map = results.set_index(
-                    "Document_ID"
-                ).to_dict("index")
-
-                selected_id = st.selectbox(
-                    "Select a document to view",
-                    options=list(
-                        document_map.keys()
-                    ),
-                    format_func=lambda document_id: (
-                        document_map[document_id]["Title"]
-                        + " — "
-                        + document_map[document_id][
-                            "Document Type"
-                        ]
-                    ),
-                    key="search_selected_document"
-                )
-
-                document = get_document(selected_id)
-
-                if document is None:
-
-                    st.warning(
-                        "This document is no longer available."
-                    )
-
-                    st.stop()
-
-                st.subheader(document["title"])
-
-                st.caption(
-                    document["document_type"]
-                )
-
-                if document["publisher"]:
-
-                    st.write(
-                        "**Publisher:**",
-                        document["publisher"]
-                    )
-
-                if document["country"]:
-
-                    st.write(
-                        "**Country:**",
-                        document["country"]
-                    )
-
-                # ==============================
-                # 7. Retrieve Stored Entities
-                # ==============================
-
-                matched_entities = get_matching_entities(
-                    document_id=selected_id,
-                    query=query,
-                    entity_type=entity_type
-                )
-
-                all_entities = get_document_entities(
-                    selected_id
-                )
-
-                st.write(
-                    f'**"{query}"** appears '
-                    f'{len(matched_entities)} time(s) '
-                    f'in this document.'
-                )
-
-                highlight_mode = st.radio(
-                    "Highlight",
-                    [
-                        "Searched Entity",
-                        "All Named Entities",
-                        "No Highlighting"
-                    ],
-                    horizontal=True
-                )
-
-                if highlight_mode == "Searched Entity":
-
-                    entities_to_highlight = (
-                        matched_entities.to_dict(
-                            "records"
-                        )
-                    )
-
-                elif highlight_mode == "All Named Entities":
-
-                    entities_to_highlight = (
-                        all_entities.to_dict(
-                            "records"
-                        )
-                    )
-
+                m1,m2,m3=st.columns(3)
+                m1.metric("Matching documents",f"{total_all:,}")
+                m2.metric("Exact matches",f"{exact_all:,}")
+                m3.metric("Related-only matches",f"{total_all-exact_all:,}")
+                related=[m for m in matches if not m['Exact']]
+                exact=[m for m in matches if m['Exact']]
+                if related:
+                    with st.expander("Related topics and entities",expanded=True):
+                        st.caption("Discovered from academic field names, semantic similarity and shared indexed research classifications.")
+                        st.dataframe(pd.DataFrame([
+                            {"Topic / Entity":m['Entity'],"Category":ENTITY_NAMES.get(m['Type'],m['Type']),
+                             "Why suggested":m['Method']} for m in related
+                        ]), hide_index=True,use_container_width=True)
+                # Default is the union of all exact and related matches, not one entity at a time.
+                modes=["All relevant documents"]
+                if exact:
+                    modes.append("Exact matches only")
+                if related:
+                    modes.append("Related entities only")
+                mode=st.radio("Show",modes,horizontal=True,key=f"v3_mode_{run}")
+                active=exact if mode=="Exact matches only" else related if mode=="Related entities only" else matches
+                # Related entities only means matches to related terms; a document can also contain an exact entity.
+                if mode=="Related entities only":
+                    st.caption("Documents containing related entities, including documents that may also have an exact match.")
+                if related and mode!="Exact matches only":
+                    chosen_topics=st.multiselect("Narrow to specific related topics (optional)",
+                        options=list(range(len(related))),
+                        format_func=lambda i:f"{related[i]['Entity']} — {ENTITY_NAMES.get(related[i]['Type'],related[i]['Type'])}",
+                        key=f"v3_topics_{run}_{mode}")
+                    if chosen_topics:
+                        active=([*exact] if mode=="All relevant documents" else [])+[related[i] for i in chosen_topics]
+                        st.caption("Exact matches are retained in All relevant documents mode.")
+                total,_=count_ranked_documents(active,doc_type)
+                if not total:
+                    st.info("No documents match these selections.")
                 else:
-
-                    entities_to_highlight = []
-
-                # ==============================
-                # 8. Highlight Document
-                # ==============================
-
-                if document["document_type"] == "Journal":
-
-                    st.caption(
-                        "Journal description generated "
-                        "from publication metadata."
-                    )
-
-                html = highlight_document(
-                    document["content"],
-                    entities_to_highlight
-                )
-
-                st.components.v1.html(
-                    html,
-                    height=500,
-                    scrolling=True
-                )
-
-                # ==============================
-                # 9. Document Downloads
-                # ==============================
-
-                col1, col2 = st.columns(2)
-
-                with col1:
-
-                    st.download_button(
-                        "Download Document Text",
-                        data=document["content"].encode(
-                            "utf-8"
-                        ),
-                        file_name=(
-                            f"{document['title']}.txt"
-                        ),
-                        mime="text/plain",
-                        key="search_download_text"
-                    )
-
-                with col2:
-
-                    if document["document_type"] == "Article":
-
-                        original_file = get_original_file(
-                            selected_id
-                        )
-
-                        if original_file:
-
-                            st.download_button(
-                                "Download Original File",
-                                data=original_file[
-                                    "file_data"
-                                ],
-                                file_name=original_file[
-                                    "file_name"
-                                ],
-                                mime=original_file[
-                                    "mime_type"
-                                ],
-                                key="search_download_original"
-                            )
-
-                # ==============================
-                # 10. Matched Entity Summary
-                # ==============================
-
-                st.subheader("Matched Information")
-
-                entity_summary = (
-                    matched_entities
-                    .groupby(["Entity", "Type"])
-                    .size()
-                    .reset_index(name="Occurrences")
-                )
-
-                entity_summary["Type"] = (
-                    entity_summary["Type"]
-                    .map(
-                        lambda value: ENTITY_NAMES.get(
-                            value,
-                            value
-                        )
-                    )
-                )
-
-                st.dataframe(
-                    entity_summary,
-                    hide_index=True
-                )
-
-    
+                    page_size=10
+                    pages=(total+page_size-1)//page_size
+                    # Changes in search/filter selection use a new widget key, avoiding stale pagination.
+                    page_key=f"v3_page_{run}_{mode}_{tuple((m['Entity'],m['Type']) for m in active)}_{pages}"
+                    page_number=st.number_input("Results page",min_value=1,max_value=pages,step=1,key=page_key) if pages>1 else 1
+                    offset=(int(page_number)-1)*page_size
+                    results=search_ranked_documents(active,doc_type,page_size,offset)
+                    st.caption(f"Showing {offset+1:,}–{offset+len(results):,} of {total:,} documents · ranked by relevance")
+                    if results.empty:
+                        st.info("The collection has changed. Please search again.")
+                    else:
+                        display=results[["Title","Document Type","Matched entities","Exact"]].copy()
+                        display["Match type"]=display.pop("Exact").map({1:"Exact",0:"Related"})
+                        st.dataframe(display,hide_index=True,use_container_width=True)
+                        st.divider()
+                        st.subheader("Document Viewer")
+                        doc_map=results.set_index("Document_ID").to_dict("index")
+                        selection=st.selectbox("Open a matching document",list(doc_map),
+                            format_func=lambda did:f"{doc_map[did]['Title']} — {doc_map[did]['Document Type']}",
+                            key=f"v3_doc_{page_key}_{page_number}")
+                        document=get_document(selection)
+                        if document is None:
+                            st.warning("This document is no longer available.")
+                        else:
+                            st.subheader(document['title'])
+                            st.caption(document['document_type'])
+                            if document['publisher']:
+                                st.write("**Publisher:**",document['publisher'])
+                            if document['country']:
+                                st.write("**Country:**",document['country'])
+                            found=get_ranked_matching_entities(selection,active)
+                            if not found.empty:
+                                why=(found.groupby(['Entity','Type','Reason'],sort=False).size()
+                                     .reset_index(name='Occurrences'))
+                                why['Type']=why['Type'].map(lambda t:ENTITY_NAMES.get(t,t))
+                                st.markdown("**Why this document matches**")
+                                st.dataframe(why,hide_index=True,use_container_width=True)
+                            highlight_mode=st.radio("Highlight",["Matched entities","All named entities","No highlighting"],
+                                horizontal=True,key=f"v3_highlight_{selection}")
+                            if highlight_mode=="Matched entities":
+                                highlights=found.to_dict('records')
+                            elif highlight_mode=="All named entities":
+                                highlights=get_document_entities(selection).to_dict('records')
+                            else:
+                                highlights=[]
+                            if document['document_type']=='Journal':
+                                st.caption("Journal description generated from publication metadata, not a full research article.")
+                            st.components.v1.html(highlight_document(document['content'],highlights),height=500,scrolling=True)
+                            c1,c2=st.columns(2)
+                            with c1:
+                                st.download_button("Download document text",document['content'].encode('utf-8'),
+                                    file_name=f"{document['title']}.txt",mime='text/plain',key='v3_download_text')
+                            with c2:
+                                if document['document_type']=='Article':
+                                    original=get_original_file(selection)
+                                    if original:
+                                        st.download_button("Download original file",original['file_data'],
+                                            file_name=original['file_name'],mime=original['mime_type'],key='v3_download_original')
