@@ -1,0 +1,956 @@
+[
+  {
+    "id": "NER-001",
+    "text": "In 2023, Aisha Rahman joined Universiti Malaya to study Artificial Intelligence in Malaysia.",
+    "entities": [
+      {
+        "text": "2023",
+        "start": 3,
+        "end": 7,
+        "label": "DATE"
+      },
+      {
+        "text": "Aisha Rahman",
+        "start": 9,
+        "end": 21,
+        "label": "PERSON"
+      },
+      {
+        "text": "Universiti Malaya",
+        "start": 29,
+        "end": 46,
+        "label": "ORG"
+      },
+      {
+        "text": "Artificial Intelligence",
+        "start": 56,
+        "end": 79,
+        "label": "RESEARCH_FIELD"
+      },
+      {
+        "text": "Malaysia",
+        "start": 83,
+        "end": 91,
+        "label": "GPE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-002",
+    "text": "Daniel Brooks presented findings at University of Oxford in 2021. The study focused on Plant Science.",
+    "entities": [
+      {
+        "text": "Daniel Brooks",
+        "start": 0,
+        "end": 13,
+        "label": "PERSON"
+      },
+      {
+        "text": "University of Oxford",
+        "start": 36,
+        "end": 56,
+        "label": "ORG"
+      },
+      {
+        "text": "2021",
+        "start": 60,
+        "end": 64,
+        "label": "DATE"
+      },
+      {
+        "text": "Plant Science",
+        "start": 87,
+        "end": 100,
+        "label": "RESEARCH_FIELD"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-003",
+    "text": "Mina Tanaka and Hiroshi Sato studied Molecular Biology in Japan during 2020.",
+    "entities": [
+      {
+        "text": "Mina Tanaka",
+        "start": 0,
+        "end": 11,
+        "label": "PERSON"
+      },
+      {
+        "text": "Hiroshi Sato",
+        "start": 16,
+        "end": 28,
+        "label": "PERSON"
+      },
+      {
+        "text": "Molecular Biology",
+        "start": 37,
+        "end": 54,
+        "label": "RESEARCH_FIELD"
+      },
+      {
+        "text": "Japan",
+        "start": 58,
+        "end": 63,
+        "label": "GPE"
+      },
+      {
+        "text": "2020",
+        "start": 71,
+        "end": 75,
+        "label": "DATE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-004",
+    "text": "The World Health Organization published guidance in 2024 for researchers in Thailand.",
+    "entities": [
+      {
+        "text": "World Health Organization",
+        "start": 4,
+        "end": 29,
+        "label": "ORG"
+      },
+      {
+        "text": "2024",
+        "start": 52,
+        "end": 56,
+        "label": "DATE"
+      },
+      {
+        "text": "Thailand",
+        "start": 76,
+        "end": 84,
+        "label": "GPE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-005",
+    "text": "Emily Carter reviewed the literature on Cardiology and Cardiovascular Medicine at University of Toronto.",
+    "entities": [
+      {
+        "text": "Emily Carter",
+        "start": 0,
+        "end": 12,
+        "label": "PERSON"
+      },
+      {
+        "text": "Cardiology and Cardiovascular Medicine",
+        "start": 40,
+        "end": 78,
+        "label": "RESEARCH_FIELD"
+      },
+      {
+        "text": "University of Toronto",
+        "start": 82,
+        "end": 103,
+        "label": "ORG"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-006",
+    "text": "Ravi Kumar collaborated with National University of Singapore in 2019 on Computer Vision and Pattern Recognition.",
+    "entities": [
+      {
+        "text": "Ravi Kumar",
+        "start": 0,
+        "end": 10,
+        "label": "PERSON"
+      },
+      {
+        "text": "National University of Singapore",
+        "start": 29,
+        "end": 61,
+        "label": "ORG"
+      },
+      {
+        "text": "2019",
+        "start": 65,
+        "end": 69,
+        "label": "DATE"
+      },
+      {
+        "text": "Computer Vision and Pattern Recognition",
+        "start": 73,
+        "end": 112,
+        "label": "RESEARCH_FIELD"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-007",
+    "text": "A study published in Nature examined changes in crop growth. Protecting nature remains important.",
+    "entities": [
+      {
+        "text": "Nature",
+        "start": 21,
+        "end": 27,
+        "label": "JOURNAL"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-008",
+    "text": "The findings appeared in Science. The science behind the experiment was explained in accessible language.",
+    "entities": [
+      {
+        "text": "Science",
+        "start": 25,
+        "end": 32,
+        "label": "JOURNAL"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-009",
+    "text": "The article appeared in the journal Cell. Each cell was examined under a microscope.",
+    "entities": [
+      {
+        "text": "Cell",
+        "start": 36,
+        "end": 40,
+        "label": "JOURNAL"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-010",
+    "text": "A paper published in the Infant and Child Development journal explored emotion and body language.",
+    "entities": [
+      {
+        "text": "Infant and Child Development",
+        "start": 25,
+        "end": 53,
+        "label": "JOURNAL"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-011",
+    "text": "Children express emotion through body language and respond to changes in their environment.",
+    "entities": [],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-012",
+    "text": "The researchers examined the relationship between language, emotion and the surrounding environment.",
+    "entities": [],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-013",
+    "text": "Maria Santos visited Brazil in 2022 to investigate Agronomy and Crop Science.",
+    "entities": [
+      {
+        "text": "Maria Santos",
+        "start": 0,
+        "end": 12,
+        "label": "PERSON"
+      },
+      {
+        "text": "Brazil",
+        "start": 21,
+        "end": 27,
+        "label": "GPE"
+      },
+      {
+        "text": "2022",
+        "start": 31,
+        "end": 35,
+        "label": "DATE"
+      },
+      {
+        "text": "Agronomy and Crop Science",
+        "start": 51,
+        "end": 76,
+        "label": "RESEARCH_FIELD"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-014",
+    "text": "Sarah Chen works at Stanford University and studies Human-Computer Interaction.",
+    "entities": [
+      {
+        "text": "Sarah Chen",
+        "start": 0,
+        "end": 10,
+        "label": "PERSON"
+      },
+      {
+        "text": "Stanford University",
+        "start": 20,
+        "end": 39,
+        "label": "ORG"
+      },
+      {
+        "text": "Human-Computer Interaction",
+        "start": 52,
+        "end": 78,
+        "label": "RESEARCH_FIELD"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-015",
+    "text": "Liam Wilson analysed household savings in Australia in 2018. The analysis did not require clinical data.",
+    "entities": [
+      {
+        "text": "Liam Wilson",
+        "start": 0,
+        "end": 11,
+        "label": "PERSON"
+      },
+      {
+        "text": "Australia",
+        "start": 42,
+        "end": 51,
+        "label": "GPE"
+      },
+      {
+        "text": "2018",
+        "start": 55,
+        "end": 59,
+        "label": "DATE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-016",
+    "text": "Ahmed Hassan investigated Renewable Energy, Sustainability and the Environment with colleagues in Egypt.",
+    "entities": [
+      {
+        "text": "Ahmed Hassan",
+        "start": 0,
+        "end": 12,
+        "label": "PERSON"
+      },
+      {
+        "text": "Renewable Energy, Sustainability and the Environment",
+        "start": 26,
+        "end": 78,
+        "label": "RESEARCH_FIELD"
+      },
+      {
+        "text": "Egypt",
+        "start": 98,
+        "end": 103,
+        "label": "GPE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-017",
+    "text": "The United Nations released a report in 2025 about food security in Kenya.",
+    "entities": [
+      {
+        "text": "United Nations",
+        "start": 4,
+        "end": 18,
+        "label": "ORG"
+      },
+      {
+        "text": "2025",
+        "start": 40,
+        "end": 44,
+        "label": "DATE"
+      },
+      {
+        "text": "Kenya",
+        "start": 68,
+        "end": 73,
+        "label": "GPE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-018",
+    "text": "Grace Lee and Noah Lim compared datasets from Singapore and South Korea.",
+    "entities": [
+      {
+        "text": "Grace Lee",
+        "start": 0,
+        "end": 9,
+        "label": "PERSON"
+      },
+      {
+        "text": "Noah Lim",
+        "start": 14,
+        "end": 22,
+        "label": "PERSON"
+      },
+      {
+        "text": "Singapore",
+        "start": 46,
+        "end": 55,
+        "label": "GPE"
+      },
+      {
+        "text": "South Korea",
+        "start": 60,
+        "end": 71,
+        "label": "GPE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-019",
+    "text": "Maya Patel examined Soil Science at University of Melbourne in 2022.",
+    "entities": [
+      {
+        "text": "Maya Patel",
+        "start": 0,
+        "end": 10,
+        "label": "PERSON"
+      },
+      {
+        "text": "Soil Science",
+        "start": 20,
+        "end": 32,
+        "label": "RESEARCH_FIELD"
+      },
+      {
+        "text": "University of Melbourne",
+        "start": 36,
+        "end": 59,
+        "label": "ORG"
+      },
+      {
+        "text": "2022",
+        "start": 63,
+        "end": 67,
+        "label": "DATE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-020",
+    "text": "The team from University of Cambridge reported findings in 2024 on Oncology.",
+    "entities": [
+      {
+        "text": "University of Cambridge",
+        "start": 14,
+        "end": 37,
+        "label": "ORG"
+      },
+      {
+        "text": "2024",
+        "start": 59,
+        "end": 63,
+        "label": "DATE"
+      },
+      {
+        "text": "Oncology",
+        "start": 67,
+        "end": 75,
+        "label": "RESEARCH_FIELD"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-021",
+    "text": "Isabella Rossi worked in Italy on Environmental Engineering.",
+    "entities": [
+      {
+        "text": "Isabella Rossi",
+        "start": 0,
+        "end": 14,
+        "label": "PERSON"
+      },
+      {
+        "text": "Italy",
+        "start": 25,
+        "end": 30,
+        "label": "GPE"
+      },
+      {
+        "text": "Environmental Engineering",
+        "start": 34,
+        "end": 59,
+        "label": "RESEARCH_FIELD"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-022",
+    "text": "The experiment involved cells, language and communication. The results were consistent with the initial hypothesis.",
+    "entities": [],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-023",
+    "text": "Lucas Martin investigated Oceanography in France during 2020.",
+    "entities": [
+      {
+        "text": "Lucas Martin",
+        "start": 0,
+        "end": 12,
+        "label": "PERSON"
+      },
+      {
+        "text": "Oceanography",
+        "start": 26,
+        "end": 38,
+        "label": "RESEARCH_FIELD"
+      },
+      {
+        "text": "France",
+        "start": 42,
+        "end": 48,
+        "label": "GPE"
+      },
+      {
+        "text": "2020",
+        "start": 56,
+        "end": 60,
+        "label": "DATE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-024",
+    "text": "Amira Yusof researched Tourism, Leisure and Hospitality Management at Universiti Malaya.",
+    "entities": [
+      {
+        "text": "Amira Yusof",
+        "start": 0,
+        "end": 11,
+        "label": "PERSON"
+      },
+      {
+        "text": "Tourism, Leisure and Hospitality Management",
+        "start": 23,
+        "end": 66,
+        "label": "RESEARCH_FIELD"
+      },
+      {
+        "text": "Universiti Malaya",
+        "start": 70,
+        "end": 87,
+        "label": "ORG"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-025",
+    "text": "Oliver Brown conducted interviews in United Kingdom in 2021.",
+    "entities": [
+      {
+        "text": "Oliver Brown",
+        "start": 0,
+        "end": 12,
+        "label": "PERSON"
+      },
+      {
+        "text": "United Kingdom",
+        "start": 37,
+        "end": 51,
+        "label": "GPE"
+      },
+      {
+        "text": "2021",
+        "start": 55,
+        "end": 59,
+        "label": "DATE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-026",
+    "text": "Nadia Ali compared research in Germany and Sweden on Electrical and Electronic Engineering.",
+    "entities": [
+      {
+        "text": "Nadia Ali",
+        "start": 0,
+        "end": 9,
+        "label": "PERSON"
+      },
+      {
+        "text": "Germany",
+        "start": 31,
+        "end": 38,
+        "label": "GPE"
+      },
+      {
+        "text": "Sweden",
+        "start": 43,
+        "end": 49,
+        "label": "GPE"
+      },
+      {
+        "text": "Electrical and Electronic Engineering",
+        "start": 53,
+        "end": 90,
+        "label": "RESEARCH_FIELD"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-027",
+    "text": "James Park studied Psychiatry and Mental Health at University of Sydney.",
+    "entities": [
+      {
+        "text": "James Park",
+        "start": 0,
+        "end": 10,
+        "label": "PERSON"
+      },
+      {
+        "text": "Psychiatry and Mental Health",
+        "start": 19,
+        "end": 47,
+        "label": "RESEARCH_FIELD"
+      },
+      {
+        "text": "University of Sydney",
+        "start": 51,
+        "end": 71,
+        "label": "ORG"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-028",
+    "text": "Sofia Garcia submitted an article to PLOS ONE in 2023.",
+    "entities": [
+      {
+        "text": "Sofia Garcia",
+        "start": 0,
+        "end": 12,
+        "label": "PERSON"
+      },
+      {
+        "text": "PLOS ONE",
+        "start": 37,
+        "end": 45,
+        "label": "JOURNAL"
+      },
+      {
+        "text": "2023",
+        "start": 49,
+        "end": 53,
+        "label": "DATE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-029",
+    "text": "The journal Nature Plants published a paper on Plant Science.",
+    "entities": [
+      {
+        "text": "Nature Plants",
+        "start": 12,
+        "end": 25,
+        "label": "JOURNAL"
+      },
+      {
+        "text": "Plant Science",
+        "start": 47,
+        "end": 60,
+        "label": "RESEARCH_FIELD"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-030",
+    "text": "Hannah Wong examined Information Systems with researchers at University of Hong Kong.",
+    "entities": [
+      {
+        "text": "Hannah Wong",
+        "start": 0,
+        "end": 11,
+        "label": "PERSON"
+      },
+      {
+        "text": "Information Systems",
+        "start": 21,
+        "end": 40,
+        "label": "RESEARCH_FIELD"
+      },
+      {
+        "text": "University of Hong Kong",
+        "start": 61,
+        "end": 84,
+        "label": "ORG"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-031",
+    "text": "David Miller compared results from Canada and United States in 2017.",
+    "entities": [
+      {
+        "text": "David Miller",
+        "start": 0,
+        "end": 12,
+        "label": "PERSON"
+      },
+      {
+        "text": "Canada",
+        "start": 35,
+        "end": 41,
+        "label": "GPE"
+      },
+      {
+        "text": "United States",
+        "start": 46,
+        "end": 59,
+        "label": "GPE"
+      },
+      {
+        "text": "2017",
+        "start": 63,
+        "end": 67,
+        "label": "DATE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-032",
+    "text": "Nurul Aziz investigated Developmental and Educational Psychology at Universiti Malaya.",
+    "entities": [
+      {
+        "text": "Nurul Aziz",
+        "start": 0,
+        "end": 10,
+        "label": "PERSON"
+      },
+      {
+        "text": "Developmental and Educational Psychology",
+        "start": 24,
+        "end": 64,
+        "label": "RESEARCH_FIELD"
+      },
+      {
+        "text": "Universiti Malaya",
+        "start": 68,
+        "end": 85,
+        "label": "ORG"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-033",
+    "text": "The researchers measured plant height, observed leaf growth and recorded changes in soil moisture.",
+    "entities": [],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-034",
+    "text": "Elena Petrova studied Water Science and Technology in Spain in 2024.",
+    "entities": [
+      {
+        "text": "Elena Petrova",
+        "start": 0,
+        "end": 13,
+        "label": "PERSON"
+      },
+      {
+        "text": "Water Science and Technology",
+        "start": 22,
+        "end": 50,
+        "label": "RESEARCH_FIELD"
+      },
+      {
+        "text": "Spain",
+        "start": 54,
+        "end": 59,
+        "label": "GPE"
+      },
+      {
+        "text": "2024",
+        "start": 63,
+        "end": 67,
+        "label": "DATE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-035",
+    "text": "George Evans discussed Computer Networks and Communications at Imperial College London.",
+    "entities": [
+      {
+        "text": "George Evans",
+        "start": 0,
+        "end": 12,
+        "label": "PERSON"
+      },
+      {
+        "text": "Computer Networks and Communications",
+        "start": 23,
+        "end": 59,
+        "label": "RESEARCH_FIELD"
+      },
+      {
+        "text": "Imperial College London",
+        "start": 63,
+        "end": 86,
+        "label": "ORG"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-036",
+    "text": "Mariam Saleh analysed Public Health, Environmental and Occupational Health in Jordan.",
+    "entities": [
+      {
+        "text": "Mariam Saleh",
+        "start": 0,
+        "end": 12,
+        "label": "PERSON"
+      },
+      {
+        "text": "Public Health, Environmental and Occupational Health",
+        "start": 22,
+        "end": 74,
+        "label": "RESEARCH_FIELD"
+      },
+      {
+        "text": "Jordan",
+        "start": 78,
+        "end": 84,
+        "label": "GPE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-037",
+    "text": "Thomas Nguyen and Linh Tran collaborated in Vietnam in 2025.",
+    "entities": [
+      {
+        "text": "Thomas Nguyen",
+        "start": 0,
+        "end": 13,
+        "label": "PERSON"
+      },
+      {
+        "text": "Linh Tran",
+        "start": 18,
+        "end": 27,
+        "label": "PERSON"
+      },
+      {
+        "text": "Vietnam",
+        "start": 44,
+        "end": 51,
+        "label": "GPE"
+      },
+      {
+        "text": "2025",
+        "start": 55,
+        "end": 59,
+        "label": "DATE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-038",
+    "text": "Eva Fischer investigated Mechanical Engineering with Technical University of Munich.",
+    "entities": [
+      {
+        "text": "Eva Fischer",
+        "start": 0,
+        "end": 11,
+        "label": "PERSON"
+      },
+      {
+        "text": "Mechanical Engineering",
+        "start": 25,
+        "end": 47,
+        "label": "RESEARCH_FIELD"
+      },
+      {
+        "text": "Technical University of Munich",
+        "start": 53,
+        "end": 83,
+        "label": "ORG"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-039",
+    "text": "Anna Novak worked with European Space Agency on Astronomy and Astrophysics in 2020.",
+    "entities": [
+      {
+        "text": "Anna Novak",
+        "start": 0,
+        "end": 10,
+        "label": "PERSON"
+      },
+      {
+        "text": "European Space Agency",
+        "start": 23,
+        "end": 44,
+        "label": "ORG"
+      },
+      {
+        "text": "Astronomy and Astrophysics",
+        "start": 48,
+        "end": 74,
+        "label": "RESEARCH_FIELD"
+      },
+      {
+        "text": "2020",
+        "start": 78,
+        "end": 82,
+        "label": "DATE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  },
+  {
+    "id": "NER-040",
+    "text": "The findings appeared in The Lancet. The researchers discussed patient outcomes in 2024.",
+    "entities": [
+      {
+        "text": "The Lancet",
+        "start": 25,
+        "end": 35,
+        "label": "JOURNAL"
+      },
+      {
+        "text": "2024",
+        "start": 83,
+        "end": 87,
+        "label": "DATE"
+      }
+    ],
+    "source": "Synthetic example; review required"
+  }
+]

@@ -1,0 +1,259 @@
+[
+  {
+    "query": "Plant Science",
+    "type": "RESEARCH_FIELD",
+    "group": "Exact",
+    "targets": [
+      "Plant Science"
+    ]
+  },
+  {
+    "query": "Finance",
+    "type": "RESEARCH_FIELD",
+    "group": "Exact",
+    "targets": [
+      "Finance"
+    ]
+  },
+  {
+    "query": "Molecular Biology",
+    "type": "RESEARCH_FIELD",
+    "group": "Exact",
+    "targets": [
+      "Molecular Biology"
+    ]
+  },
+  {
+    "query": "United Kingdom",
+    "type": "GPE",
+    "group": "Exact",
+    "targets": [
+      "United Kingdom"
+    ]
+  },
+  {
+    "query": "Malaysia",
+    "type": "GPE",
+    "group": "Exact",
+    "targets": [
+      "Malaysia"
+    ]
+  },
+  {
+    "query": "Nature Portfolio",
+    "type": "ORG",
+    "group": "Exact",
+    "targets": [
+      "Nature Portfolio"
+    ]
+  },
+  {
+    "query": "agricultur",
+    "type": "RESEARCH_FIELD",
+    "group": "Spelling",
+    "targets": [
+      "Agricultural and Biological Sciences",
+      "Agronomy and Crop Science"
+    ]
+  },
+  {
+    "query": "Untied Kingdom",
+    "type": "GPE",
+    "group": "Spelling",
+    "targets": [
+      "United Kingdom"
+    ]
+  },
+  {
+    "query": "artifical intelligence",
+    "type": "RESEARCH_FIELD",
+    "group": "Spelling",
+    "targets": [
+      "Artificial Intelligence"
+    ]
+  },
+  {
+    "query": "neuroscince",
+    "type": "RESEARCH_FIELD",
+    "group": "Spelling",
+    "targets": [
+      "Neuroscience"
+    ]
+  },
+  {
+    "query": "enviromental science",
+    "type": "RESEARCH_FIELD",
+    "group": "Spelling",
+    "targets": [
+      "Environmental Science"
+    ]
+  },
+  {
+    "query": "cardiolgy",
+    "type": "RESEARCH_FIELD",
+    "group": "Spelling",
+    "targets": [
+      "Cardiology and Cardiovascular Medicine"
+    ]
+  },
+  {
+    "query": "AI",
+    "type": "RESEARCH_FIELD",
+    "group": "Abbreviation",
+    "targets": [
+      "Artificial Intelligence"
+    ]
+  },
+  {
+    "query": "UK",
+    "type": "GPE",
+    "group": "Abbreviation",
+    "targets": [
+      "United Kingdom"
+    ]
+  },
+  {
+    "query": "USA",
+    "type": "GPE",
+    "group": "Abbreviation",
+    "targets": [
+      "United States"
+    ]
+  },
+  {
+    "query": "plant",
+    "type": "RESEARCH_FIELD",
+    "group": "Semantic",
+    "targets": [
+      "Plant Science",
+      "Agronomy and Crop Science",
+      "Horticulture"
+    ]
+  },
+  {
+    "query": "farming",
+    "type": "RESEARCH_FIELD",
+    "group": "Semantic",
+    "targets": [
+      "Agronomy and Crop Science",
+      "Agricultural and Biological Sciences",
+      "Soil Science"
+    ]
+  },
+  {
+    "query": "heart disease",
+    "type": "RESEARCH_FIELD",
+    "group": "Semantic",
+    "targets": [
+      "Cardiology and Cardiovascular Medicine"
+    ]
+  },
+  {
+    "query": "stock market",
+    "type": "RESEARCH_FIELD",
+    "group": "Semantic",
+    "targets": [
+      "Finance",
+      "Economics and Econometrics"
+    ]
+  },
+  {
+    "query": "cancer treatment",
+    "type": "RESEARCH_FIELD",
+    "group": "Semantic",
+    "targets": [
+      "Oncology",
+      "Cancer Research"
+    ]
+  },
+  {
+    "query": "online security",
+    "type": "RESEARCH_FIELD",
+    "group": "Semantic",
+    "targets": [
+      "Computer Networks and Communications",
+      "Information Systems"
+    ]
+  },
+  {
+    "query": "mental illness",
+    "type": "RESEARCH_FIELD",
+    "group": "Semantic",
+    "targets": [
+      "Psychiatry and Mental Health",
+      "Clinical Psychology"
+    ]
+  },
+  {
+    "query": "climate change",
+    "type": "RESEARCH_FIELD",
+    "group": "Semantic",
+    "targets": [
+      "Atmospheric Science",
+      "Global and Planetary Change",
+      "Environmental Science"
+    ]
+  },
+  {
+    "query": "tourism and travel",
+    "type": "RESEARCH_FIELD",
+    "group": "Semantic",
+    "targets": [
+      "Tourism, Leisure and Hospitality Management"
+    ]
+  },
+  {
+    "query": "child development",
+    "type": "RESEARCH_FIELD",
+    "group": "Semantic",
+    "targets": [
+      "Developmental and Educational Psychology",
+      "Pediatrics, Perinatology and Child Health"
+    ]
+  },
+  {
+    "query": "ocean research",
+    "type": "RESEARCH_FIELD",
+    "group": "Semantic",
+    "targets": [
+      "Oceanography",
+      "Aquatic Science"
+    ]
+  },
+  {
+    "query": "electric power",
+    "type": "RESEARCH_FIELD",
+    "group": "Semantic",
+    "targets": [
+      "Electrical and Electronic Engineering",
+      "Energy Engineering and Power Technology"
+    ]
+  },
+  {
+    "query": "deep learning",
+    "type": "RESEARCH_FIELD",
+    "group": "Semantic",
+    "targets": [
+      "Artificial Intelligence",
+      "Computer Vision and Pattern Recognition"
+    ]
+  },
+  {
+    "query": "earthquake",
+    "type": "RESEARCH_FIELD",
+    "group": "Semantic",
+    "targets": [
+      "Geophysics",
+      "Geology"
+    ]
+  },
+  {
+    "query": "crop diseases",
+    "type": "RESEARCH_FIELD",
+    "group": "Semantic",
+    "targets": [
+      "Plant Science",
+      "Agronomy and Crop Science"
+    ]
+  }
+]
