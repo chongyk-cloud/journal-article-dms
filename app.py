@@ -53,6 +53,8 @@ from modules.search import (count_ranked_documents, search_ranked_documents,
 from modules.index_upgrade import refresh_index
 from modules.query_parser import interpret_query, eligible_journal_ids
 from modules.article_intelligence import analyse_article
+from modules.model_switching import (NER_MODELS, SEARCH_METHODS, article_annotations,
+                                     selected_search, direct_matching_entities)
 
 # Page configuration
 st.set_page_config(
@@ -1427,10 +1429,36 @@ elif page == "My Articles":
             f"Added: {article['created_at']} (UTC)"
         )
 
+        # Alternative NER predictions are session-local; the hybrid index is read-only.
+        active_model = "Hybrid Academic NER"
+        view_entities = stored_entities
+        with st.expander("Advanced settings — NER model"):
+            chosen_model = st.selectbox("Entity recognition model", NER_MODELS,
+                key=f"v35_ner_choice_{selected_id}", help="Compare alternative predictions without changing the search index.")
+            result_key = "v35_article_annotations"
+            cached = st.session_state.get(result_key)
+            if chosen_model == "Hybrid Academic NER":
+                st.session_state.pop(result_key, None)
+            elif st.button("Apply NER model", key=f"v35_apply_ner_{selected_id}", type="primary"):
+                st.session_state.pop(result_key, None)
+                try:
+                    with st.spinner(f"Analysing article with {chosen_model}..."):
+                        alternative = article_annotations(article, nlp, chosen_model)
+                    st.session_state[result_key] = (selected_id, chosen_model, alternative)
+                except Exception as exc:
+                    st.error(f"{chosen_model} could not analyse this article. The stored Hybrid NER remains active.")
+                    print("Alternative NER error:", repr(exc))
+            cached = st.session_state.get(result_key)
+            if cached is not None and cached[0] == selected_id and cached[1] == chosen_model:
+                active_model, view_entities = cached[1], cached[2]
+            elif chosen_model != "Hybrid Academic NER":
+                st.caption("Select Apply NER model to generate the alternative annotations.")
+            st.caption("Only the viewer and Key Entities change. Search indexing and recommendations retain Hybrid Academic NER.")
+        st.caption(f"Active NER model: {active_model}")
         info1, info2, info3 = st.columns(3)
         info1.metric("Words", f"{len(article['content'].split()):,}")
-        info2.metric("Recognised entities", f"{len(stored_entities):,}")
-        info3.metric("Entity categories", stored_entities["Type"].nunique() if not stored_entities.empty else 0)
+        info2.metric("Recognised entities", f"{len(view_entities):,}")
+        info3.metric("Entity categories", view_entities["Type"].nunique() if not view_entities.empty else 0)
         tab4, tab1, tab2, tab3 = st.tabs([
             "Research overview & recommendations",
             "Read document",
@@ -1450,7 +1478,7 @@ elif page == "My Articles":
             )
 
             entity_records = (
-                stored_entities.to_dict("records")
+                view_entities.to_dict("records")
                 if show_highlights
                 else []
             )
@@ -1503,7 +1531,7 @@ elif page == "My Articles":
                 "identified in this article."
             )
 
-            if stored_entities.empty:
+            if view_entities.empty:
 
                 st.info(
                     "No named entities were identified."
@@ -1513,7 +1541,7 @@ elif page == "My Articles":
 
                 # Combine repeated entities
                 entity_summary = (
-                    stored_entities
+                    view_entities
                     .groupby(
                         ["Entity", "Type"],
                         sort=False
@@ -1761,6 +1789,10 @@ elif page == "Intelligent Search":
         with c2:
             category = st.selectbox("Entity category", ["All Categories"] + get_search_entity_types(),
                 format_func=lambda t: ENTITY_NAMES.get(t,t), key="v33_search_category")
+        with st.expander("Advanced settings — search method"):
+            search_method = st.selectbox("Retrieval method", SEARCH_METHODS, key="v35_search_method",
+                help="Compare exact matching, TF-IDF, MiniLM or the combined hybrid approach.")
+            st.caption("The selected method is applied when you press Search. Metadata filters apply to every method.")
         submitted = st.form_submit_button("Search", type="primary", use_container_width=True)
 
     if submitted or pending_query:
@@ -1779,9 +1811,11 @@ elif page == "Intelligent Search":
                         raise ValueError("Enter a research topic, named entity or document filter.")
                     if not topic and entity_type:
                         raise ValueError("Enter a topic or choose All Categories for a filter-only search.")
-                    plan = (build_search_plan(topic,entity_type,doc_type,top_k=8) if topic else
-                            {"query":"", "expanded_query":"", "matches":[], "semantic_error":False})
-                st.session_state["v3_search_plan"] = {"plan":plan,"scope":doc_type,"interpreted":interpreted}
+                    filters = interpreted["filters"]
+                    plan, direct_results = selected_search(search_method, topic, entity_type, doc_type,
+                        filters["country"], eligible_journal_ids(df, filters["quartile"]), df, raw_df)
+                st.session_state["v3_search_plan"] = {"plan":plan,"scope":doc_type,"interpreted":interpreted,
+                    "method":search_method,"entity_type":entity_type,"direct_results":direct_results}
                 st.session_state["v3_search_run"] = st.session_state.get("v3_search_run",0)+1
             except ValueError as exc:
                 st.warning(str(exc))
@@ -1813,8 +1847,12 @@ elif page == "Intelligent Search":
         ids = eligible_journal_ids(df, quartile)
         retrieval = {"country": country, "eligible_ids": ids, "filter_only": filter_only}
         matches = plan["matches"]
+        method = saved.get("method", "Hybrid Intelligent Search")
+        direct = saved.get("direct_results")
+        direct_mode = direct is not None
         st.divider()
         st.subheader(f'Search results for "{query}"')
+        st.caption(f"Retrieval method: {method}" if not filter_only else f"Metadata-only search (selected method: {method})")
         # Display what the parser understood, not model internals.
         criteria = []
         if topic:
@@ -1835,14 +1873,14 @@ elif page == "Intelligent Search":
         indexed_count=int(df["Document_ID"].isin(indexed_ids).sum())
         if doc_type!="Article" and indexed_count<len(df):
             st.caption(f"Search covers {indexed_count:,} of {len(df):,} journal records.")
-        if not matches and not filter_only:
+        if not matches and not filter_only and not direct_mode:
             st.info("No sufficiently relevant indexed entities were found. Try a different topic or broaden your filters.")
         else:
-            total_all,exact_all=count_ranked_documents(matches,doc_type,**retrieval)
+            total_all,exact_all = (len(direct), int(direct["Exact"].sum())) if direct_mode else count_ranked_documents(matches,doc_type,**retrieval)
             if total_all==0:
                 st.info("No documents satisfy the interpreted topic and all selected filters. Try a broader query or remove a filter.")
             else:
-                if filter_only:
+                if filter_only or direct_mode or method == "MiniLM Semantic Search":
                     st.metric("Matching documents",f"{total_all:,}")
                 else:
                     m1,m2,m3=st.columns(3)
@@ -1853,7 +1891,7 @@ elif page == "Intelligent Search":
                 exact=[m for m in matches if m['Exact']]
                 if related:
                     with st.expander("Related topics and entities",expanded=True):
-                        st.caption("Discovered from academic field names, semantic similarity and shared indexed research classifications. All document results respect your filters; a suggested topic may have no matching documents under those filters.")
+                        st.caption("Matched indexed entities using MiniLM cosine similarity." if method == "MiniLM Semantic Search" else "Discovered from academic field names, semantic similarity and shared indexed research classifications. All document results respect your filters; a suggested topic may have no matching documents under those filters.")
                         st.dataframe(pd.DataFrame([
                             {"Topic / Entity":m['Entity'],"Category":ENTITY_NAMES.get(m['Type'],m['Type']),
                              "Why suggested":m['Method']} for m in related
@@ -1864,7 +1902,7 @@ elif page == "Intelligent Search":
                     modes.append("Exact matches only")
                 if related:
                     modes.append("Related entities only")
-                mode=st.radio("Show",modes,horizontal=True,key=f"v3_mode_{run}")
+                mode=st.radio("Show",modes,horizontal=True,key=f"v3_mode_{run}") if len(modes)>1 else modes[0]
                 active=exact if mode=="Exact matches only" else related if mode=="Related entities only" else matches
                 # Related entities only means matches to related terms; a document can also contain an exact entity.
                 if mode=="Related entities only":
@@ -1877,7 +1915,7 @@ elif page == "Intelligent Search":
                     if chosen_topics:
                         active=([*exact] if mode=="All relevant documents" else [])+[related[i] for i in chosen_topics]
                         st.caption("Exact matches are retained in All relevant documents mode.")
-                total,_=count_ranked_documents(active,doc_type,**retrieval)
+                total = len(direct) if direct_mode else count_ranked_documents(active,doc_type,**retrieval)[0]
                 if not total:
                     st.info("No documents match these selections.")
                 else:
@@ -1887,7 +1925,7 @@ elif page == "Intelligent Search":
                     page_key=f"v3_page_{run}_{mode}_{tuple((m['Entity'],m['Type']) for m in active)}_{pages}"
                     page_number=st.number_input("Results page",min_value=1,max_value=pages,step=1,key=page_key) if pages>1 else 1
                     offset=(int(page_number)-1)*page_size
-                    results=search_ranked_documents(active,doc_type,page_size,offset,**retrieval)
+                    results=direct.iloc[offset:offset+page_size].reset_index(drop=True) if direct_mode else search_ranked_documents(active,doc_type,page_size,offset,**retrieval)
                     st.caption(f"Showing {offset+1:,}–{offset+len(results):,} of {total:,} documents · {'sorted by title' if filter_only else 'ranked by relevance'}")
                     if results.empty:
                         st.info("The collection has changed. Please search again.")
@@ -1896,6 +1934,11 @@ elif page == "Intelligent Search":
                         display["Match type"]=display.pop("Exact").map({1:"Exact",0:"Related"})
                         if filter_only:
                             display["Match type"]="Metadata / document filter"
+                        elif method == "TF-IDF Search":
+                            display["Match type"]="Lexical similarity"
+                            display["Cosine similarity"]=results["Rank score"].round(3)
+                        elif method == "MiniLM Semantic Search":
+                            display["Match type"]="Semantic similarity"
                         if doc_type != "Article":
                             metadata=df.set_index("Document_ID")[["Country","Best Quartile"]]
                             display["Country"]=results["Document_ID"].map(metadata["Country"]).fillna("")
@@ -1918,7 +1961,7 @@ elif page == "Intelligent Search":
                                 st.write("**Publisher:**",document['publisher'])
                             if document['country']:
                                 st.write("**Country:**",document['country'])
-                            found=get_ranked_matching_entities(selection,active)
+                            found=direct_matching_entities(selection,topic,saved.get("entity_type"),method) if direct_mode else get_ranked_matching_entities(selection,active)
                             if country or quartile:
                                 st.caption("Applied filters: " + " · ".join(x for x in [f"Country: {country}" if country else "", f"Quartile: {quartile}" if quartile else ""] if x))
                             if not found.empty:
