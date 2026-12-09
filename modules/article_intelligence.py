@@ -111,6 +111,38 @@ def _passages(content):
     return [' '.join(words[i:i+85]) for i in range(0,len(words),85) if words[i:i+85]]
 
 
+def publication_evidence(content, entities, records):
+    """Use explicitly identified source journals, not arbitrary bibliography mentions."""
+    if not records:
+        return {}, {}
+    # The main publication is typically introduced in the lead/abstract. Do not
+    # scan the reference list or treat every journal mentioned as the main topic.
+    lead = norm(' '.join(sample_text(content).split()[:350]))
+    named = {norm(e['Entity']) for e in entities if e['Type'] == 'JOURNAL'}
+    evidence, sources = {}, {}
+    for row, labels in records:
+        name = str(row['Title']).strip()
+        key = norm(name)
+        if not key or key not in lead:
+            continue
+        # Require an explicit publication cue even for a NER-recognised journal.
+        # Match whole titles, including punctuation, and avoid generic word hits.
+        pattern = r'\b(?:published|appeared|reported)\s+in\s+(?:the\s+)?(?:journal\s+)?' + re.escape(key) + r'(?!\w)'
+        if not re.search(pattern, lead):
+            continue
+        # A short ambiguous title needs either NER corroboration or a journal cue.
+        if len(key.split()) == 1 and key not in named and not re.search(
+            r'\b(?:published|appeared|reported)\s+in\s+(?:the\s+)?journal\s+' + re.escape(key) + r'(?!\w)', lead):
+            continue
+        area = norm(row.get('Best Subject Area', ''))
+        for label in labels:
+            weight = .42 if label != area else .32
+            if weight > evidence.get(label, 0):
+                evidence[label] = weight
+                sources[label] = name
+    return evidence, sources
+
+
 def discover_topics(article,entities,fields,limit=5,records=None):
     title=str(article['title']); content=sample_text(article['content'])
     passages=_passages(content)
@@ -118,6 +150,7 @@ def discover_topics(article,entities,fields,limit=5,records=None):
     # Frequency and coverage are more useful than a single entity occurrence.
     explicit=Counter(norm(e['Entity']) for e in entities if e['Type']=='RESEARCH_FIELD')
     keys=sorted(fields); semantic_error=False; semantic={}; profile={}
+    cited, source_names = publication_evidence(article['content'], entities, records)
     if records:
         signature=tuple((str(row['Title']),tuple(sorted(labels))) for row,labels in records)
         fitted=build_field_profiles(signature)
@@ -158,10 +191,14 @@ def discover_topics(article,entities,fields,limit=5,records=None):
         # Field profile cosine is typically small; bounded evidence scaling.
         corpus=min(1.,lex/.28)
         sem_support=max(0.,min(1.,(sem-.20)/.35))
-        score=.56*corpus+.30*sem_support+direct
-        if not (title_match or repeated or lex>=.105 or (sem>=.43 and lex>=.045)):
+        # Citation evidence is a corroborating domain signal; an incidental
+        # mention alone still cannot qualify a field.
+        citation = cited.get(key, 0.)
+        score=.56*corpus+.30*sem_support+direct+citation
+        if not (citation or title_match or repeated or lex>=.105 or (sem>=.43 and lex>=.045)):
             continue
-        if title_match: reason='Research field in article title'
+        if citation: reason='Publication classification: '+source_names[key]
+        elif title_match: reason='Research field in article title'
         elif repeated: reason='Repeated research field across article excerpts'
         elif lex>=.105: reason='Article vocabulary matches journal field profile'
         else: reason='Semantic similarity supported by article vocabulary'
