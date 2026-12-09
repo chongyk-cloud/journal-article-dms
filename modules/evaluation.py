@@ -198,80 +198,141 @@ def evaluate_search(cases,df,raw_df,include_semantic=True,progress=None):
 
 
 def show_table(df, key, label):
-    st.dataframe(df,hide_index=True,use_container_width=True)
-    st.download_button(label,df.to_csv(index=False).encode('utf-8'),file_name=key+'.csv',mime='text/csv',key=key)
+    """Show readable metrics while exporting the unrounded source values."""
+    display = df.copy()
+    fraction_columns = ('Precision', 'Recall', 'F1', 'Paragraph exact-match accuracy',
+                        'P@5', 'P@10', 'Recall@10', 'MRR@10', 'Hit@10')
+    config = {}
+    for col in fraction_columns:
+        if col in display.columns:
+            display[col] = display[col] * 100
+            config[col] = st.column_config.NumberColumn(col, format='%.2f%%')
+    for col in ('Time (s)', 'ms/paragraph'):
+        if col in display.columns:
+            config[col] = st.column_config.NumberColumn(col, format='%.3f')
+    st.dataframe(display, hide_index=True, use_container_width=True, column_config=config)
+    st.download_button(label, df.to_csv(index=False).encode('utf-8'),
+                       file_name=key+'.csv', mime='text/csv', key=key)
 
 
-def render_evaluation(nlp,matcher,df,raw_df,prepare_search_index):
+def performance_chart(frame, index, columns):
+    # Metrics are all bounded by 0 and 1. Use a common 0–100% scale.
+    try:
+        import plotly.express as px
+    except ImportError:
+        st.bar_chart(frame.set_index(index)[columns] * 100)
+        return
+    data = frame[[index, *columns]].melt(id_vars=index, var_name='Metric', value_name='Score')
+    data['Score'] *= 100
+    fig = px.bar(data, x=index, y='Score', color='Metric', barmode='group',
+                 color_discrete_sequence=['#2563a6', '#21958a', '#d69336'],
+                 labels={'Score': 'Score (%)'}, template='plotly_white')
+    fig.update_layout(yaxis=dict(range=[0, 100], ticksuffix='%'),
+                      xaxis_title=None, legend_title_text=None, height=380,
+                      legend=dict(orientation='h', y=1.12),
+                      margin=dict(l=15, r=15, t=35, b=20))
+    fig.update_traces(hovertemplate='%{x}<br>Score: %{y:.2f}%<extra>%{fullData.name}</extra>')
+    st.plotly_chart(fig, use_container_width=True, key='eval_chart_'+index+'_'+columns[0])
+
+
+def render_evaluation(nlp, matcher, df, raw_df, prepare_search_index):
     st.title('Model Evaluation')
-    st.caption('Compare NLP systems against fixed reference answers. Results are measured, not prefilled.')
-    tab1,tab2=st.tabs(['NER evaluation','Search evaluation'])
+    st.caption('Named entity recognition and ranked academic document retrieval.')
+    tab1, tab2 = st.tabs(['NER Performance', 'Search Performance'])
+    # Fixed benchmark files and model configuration; no upload or selection widgets.
+    second_name = 'en_core_web_md'
+    ner_key = 'eval_ner_clean_v341'
+    search_key = 'eval_search_clean_v341'
+
     with tab1:
-        st.subheader('Strict entity recognition benchmark')
-        st.info('The bundled examples are synthetic draft annotations. Review and correct them with your teammate before reporting them as verified ground truth. Keep evaluation cases separate from rule tuning.')
-        upload=st.file_uploader('Optional reviewed NER JSON',type=['json'],key='eval_ner_gold')
-        second=st.selectbox('Second independently trained NER pipeline',['en_core_web_md','en_core_web_trf'],key='eval_second')
-        st.caption('Medium is the CPU-friendly default. Transformer requires its separate model package and additional resources.')
+        st.subheader('Named Entity Recognition')
         try:
-            cases=validate_ner(load_cases('ner_test.json',upload))
-            st.write(f'{len(cases)} paragraphs · {sum(len(r["entities"]) for r in cases)} labelled entity occurrences')
-            with st.expander('Review annotations'):
-                st.dataframe(pd.DataFrame([{'Case':r['id'],'Text':r['text'],'Gold entities':'; '.join(e['text']+' ('+e['label']+')' for e in r['entities'])} for r in cases]),hide_index=True)
-                st.download_button('Download test JSON',json.dumps(cases,ensure_ascii=False,indent=2),file_name='ner_test.json',mime='application/json',key='eval_ner_json')
-            reviewed=st.checkbox('Both team members have reviewed the selected annotations',key='eval_review_ner')
-            if st.button('Run NER model comparison',type='primary',key='eval_run_ner'):
-                st.session_state.pop('eval_ner_result',None)
-                with st.spinner('Evaluating the same paragraphs with each NER pipeline...'):
-                    st.session_state['eval_ner_result']=(evaluate_ner(cases,nlp,matcher,second),reviewed,second,len(cases))
-            if 'eval_ner_result' in st.session_state:
-                (summary,details,errors,failures),verified,model,n=st.session_state['eval_ner_result']
-                st.caption(f'Last run: {n} paragraphs; {model}; annotations '+('review confirmed by user' if verified else 'not review-confirmed'))
-                for f in failures: st.warning(f)
+            cases = validate_ner(load_cases('ner_test.json'))
+            c1, c2, c3 = st.columns(3)
+            c1.metric('Test paragraphs', len(cases))
+            c2.metric('Reference entities', sum(len(r['entities']) for r in cases))
+            c3.metric('NER approaches', 3)
+            st.caption('Fixed synthetic academic benchmark. Reference annotations require team verification for final reporting.')
+            st.markdown('**Models:** spaCy Small · spaCy Medium · Hybrid Academic NER')
+            if st.button('Run NER Evaluation', type='primary', key='eval_run_ner_clean'):
+                st.session_state.pop(ner_key, None)
+                with st.spinner('Evaluating entity recognition...'):
+                    st.session_state[ner_key] = evaluate_ner(cases, nlp, matcher, second_name)
+            if ner_key in st.session_state:
+                summary, details, errors, failures = st.session_state[ner_key]
+                if failures:
+                    st.warning('One or more NER approaches could not complete. Only completed approaches are displayed.')
+                    with st.expander('Execution details'):
+                        for failure in failures:
+                            st.write(failure)
                 if not summary.empty:
-                    common=summary[summary.Scope=='Common labels'].drop(columns='Scope')
-                    st.markdown('**Main comparison — PERSON, ORG, GPE, DATE**')
-                    show_table(common,'ner_common_results','Download common-label results')
-                    st.bar_chart(common.set_index('Model')[['Precision','Recall','F1']])
-                    st.caption('Values are fractions from 0 to 1. Paragraph exact-match accuracy requires every evaluated span and type to be correct. Times exclude model loading and one warm-up.')
-                    st.markdown('**Additional academic labels — JOURNAL and RESEARCH_FIELD**')
-                    st.caption('These custom labels are not native to the pretrained baselines; this is a coverage/extension test, separate from the fair common-label comparison.')
-                    show_table(summary[summary.Scope=='Academic extension'].drop(columns='Scope'),'ner_extension_results','Download extension results')
-                    with st.expander('Per-label scores and error analysis'):
-                        show_table(details,'ner_label_results','Download per-label results')
-                        show_table(errors,'ner_errors','Download false positives and false negatives')
-        except Exception as exc: st.error(f'NER evaluation could not run: {exc}')
+                    names = {'en_core_web_md': 'spaCy Medium'}
+                    summary = summary.assign(Model=summary.Model.replace(names))
+                    details = details.assign(Model=details.Model.replace(names)) if 'Model' in details else details
+                    errors = errors.assign(Model=errors.Model.replace(names)) if 'Model' in errors else errors
+                    common = summary[summary.Scope == 'Common labels'].drop(columns='Scope')
+                    st.divider()
+                    st.subheader('Model performance comparison')
+                    st.caption('Common labels: PERSON, ORG, GPE and DATE. Exact character-span and label matching.')
+                    st.caption(f'Completed approaches: {len(common)} / 3')
+                    if not common.empty:
+                        performance_chart(common, 'Model', ['Precision', 'Recall', 'F1'])
+                        show_table(common, 'ner_common_results', 'Download NER results (CSV)')
+                    st.caption('Paragraph accuracy requires every evaluated entity to match. Processing time excludes model loading and warm-up. CSV scores use fractions from 0 to 1.')
+                    with st.expander('Academic entity extension'):
+                        st.caption('JOURNAL and RESEARCH_FIELD are custom labels, not native outputs of the baseline models. This is an additional coverage test.')
+                        show_table(summary[summary.Scope == 'Academic extension'].drop(columns='Scope'),
+                                   'ner_extension_results', 'Download academic entity results')
+                    with st.expander('Per-category results and error analysis'):
+                        show_table(details, 'ner_label_results', 'Download per-category results')
+                        show_table(errors, 'ner_errors', 'Download recognition errors')
+        except Exception as exc:
+            st.error('NER evaluation could not complete.')
+            with st.expander('Execution details'):
+                st.write(str(exc))
+
     with tab2:
-        st.subheader('Ranked journal retrieval benchmark')
-        st.caption('Exact indexed entity search, TF-IDF, MiniLM entity search and the actual hybrid search use the same journal collection and query categories.')
-        st.warning('Default relevance labels are based on human-authored target categories and journal metadata, not independent full-text relevance judgments. Use a reviewed JSON with relevant_ids for stronger evaluation.')
-        upload=st.file_uploader('Optional reviewed search JSON',type=['json'],key='eval_search_gold')
+        st.subheader('Academic Search Performance')
         try:
-            cases=load_cases('search_test.json',upload)
-            with st.expander('Review test queries'):
-                st.dataframe(pd.DataFrame(cases),hide_index=True)
-                st.download_button('Download search test JSON',json.dumps(cases,indent=2),file_name='search_test.json',mime='application/json',key='eval_search_json')
-            st.caption('The full journal index is prepared before testing. MiniLM may need to download its weights on the first run.')
-            if st.button('Run search evaluation',type='primary',key='eval_run_search'):
-                st.session_state.pop('eval_search_result',None)
+            cases = load_cases('search_test.json')
+            c1, c2, c3 = st.columns(3)
+            c1.metric('Test queries', len(cases))
+            c2.metric('Journal records', f'{len(df):,}')
+            c3.metric('Retrieval approaches', 4)
+            st.caption('Fixed benchmark with relevance defined from journal metadata and target classifications.')
+            st.markdown('**Methods:** Exact entity · TF-IDF · MiniLM · Hybrid Intelligent Search')
+            if st.button('Run Search Evaluation', type='primary', key='eval_run_search_clean'):
+                st.session_state.pop(search_key, None)
                 prepare_search_index(include_journals=True)
-                bar=st.progress(0.0)
+                bar = st.progress(0.0)
                 try:
-                    with st.spinner('Evaluating all retrieval methods...'):
-                        st.session_state['eval_search_result']=(evaluate_search(cases,df,raw_df,progress=lambda i,n:bar.progress(i/n,text=f'Query {i}/{n}')),len(cases),all('relevant_ids' in c for c in cases))
-                finally: bar.empty()
-            if 'eval_search_result' in st.session_state:
-                (summary,detail,ranks,failures,build_times),n,explicit=st.session_state['eval_search_result']
-                st.caption(f'Last run: {n} queries; '+('explicit relevance IDs' if explicit else 'metadata-derived or mixed relevance labels'))
-                for f in failures: st.warning(f)
-                if summary['Method'].str.contains('semantic degraded',regex=False).any():
-                    st.warning('At least one hybrid query could not use embeddings. Treat this as a degraded run, not the full semantic system.')
-                show_table(summary,'search_summary','Download search summary')
-                complete=summary[summary['Full benchmark']]
-                if not complete.empty: st.bar_chart(complete.set_index('Method')[['P@5','P@10','MRR@10']])
-                if not summary['Full benchmark'].all(): st.warning('Incomplete methods are not directly comparable; inspect errors before reporting.')
-                st.caption('Precision denominators remain 5 and 10 even when fewer results are returned. Recall uses all known relevant journal records. Search times exclude shared vector preparation; model/cache effects may affect comparisons.')
-                with st.expander('Query details, rankings and preparation time'):
-                    show_table(detail,'search_per_query','Download per-query scores')
-                    show_table(ranks,'search_rankings','Download ranked documents')
-                    st.write(build_times)
-        except Exception as exc: st.error(f'Search evaluation could not run: {exc}')
+                    with st.spinner('Evaluating academic search...'):
+                        st.session_state[search_key] = evaluate_search(
+                            cases, df, raw_df, progress=lambda i, n: bar.progress(i/n, text=f'Query {i}/{n}'))
+                finally:
+                    bar.empty()
+            if search_key in st.session_state:
+                summary, detail, ranks, failures, build_times = st.session_state[search_key]
+                st.divider()
+                st.subheader('Retrieval performance comparison')
+                degraded = summary['Method'].str.contains('semantic degraded', regex=False).any()
+                complete = summary[summary['Full benchmark']]
+                if failures or degraded or not summary['Full benchmark'].all() or len(summary) < 4:
+                    st.warning('Some semantic or retrieval tests did not complete as intended. Degraded or incomplete runs are identified in the results.')
+                    if failures:
+                        with st.expander('Execution details'):
+                            for failure in failures:
+                                st.write(failure)
+                if not complete.empty:
+                    performance_chart(complete, 'Method', ['P@5', 'P@10', 'MRR@10'])
+                show_table(summary, 'search_summary', 'Download search results (CSV)')
+                st.caption('Scores are averaged across queries. Precision uses fixed top-K denominators; recall uses metadata-derived relevant records. Search times exclude shared vector preparation. CSV scores use fractions from 0 to 1.')
+                with st.expander('Per-query results and retrieved documents'):
+                    show_table(detail, 'search_per_query', 'Download per-query results')
+                    show_table(ranks, 'search_rankings', 'Download ranked documents')
+                    if build_times:
+                        st.dataframe(pd.DataFrame([{'Preparation': k, 'Time (s)': v} for k, v in build_times.items()]), hide_index=True)
+        except Exception as exc:
+            st.error('Search evaluation could not complete.')
+            with st.expander('Execution details'):
+                st.write(str(exc))
