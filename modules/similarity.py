@@ -1,1750 +1,256 @@
-
-from pathlib import Path
+"""Dynamic entity discovery using indexed fields, semantic similarity and co-classification."""
+import re
+import unicodedata
+from collections import defaultdict
+import numpy as np
 import streamlit as st
-import pandas as pd
-import spacy
-from spacy import displacy
-from modules.preprocessing import preprocess_data
-from modules.ner import (
-    build_matcher,
-    recognize_entities,
-    extract_entity_records,
-    get_dictionary_statistics,
-    ENTITY_COLORS
-)
+from rapidfuzz import fuzz
+from modules.database import get_connection
 
-from modules.database import (
-    init_database,
-    get_database_statistics,
-    get_entity_distribution,
-    get_documents,
-    get_entities,
-    get_indexed_document_ids
-)
-
-from modules.indexing import index_journals
-
-from modules.articles import (
-    add_article,
-    list_articles,
-    get_original_file,
-    rename_article,
-    delete_article
-)
-
-from modules.database import (
-    get_document,
-    get_document_entities
-)
-
-from modules.highlighting import highlight_document
-
-from modules.search import (
-    search_documents,
-    count_matching_documents,
-    get_matching_entities,
-    get_search_entity_types,
-    ENTITY_NAMES
-)
-
-from modules.similarity import build_search_plan
-from modules.search import (count_ranked_documents, search_ranked_documents,
-                            get_ranked_matching_entities)
-from modules.index_upgrade import refresh_index
-from modules.query_parser import interpret_query, eligible_journal_ids
-
-# Page configuration
-st.set_page_config(
-    page_title="Journal and Article DMS",
-    page_icon="📚",
-    layout="wide"
-)
+ALIASES = {
+    'ai': ('Artificial Intelligence', 'RESEARCH_FIELD'),
+    'ml': ('Machine Learning', 'RESEARCH_FIELD'),
+    'nlp': ('Natural Language Processing', 'RESEARCH_FIELD'),
+    'iot': ('Internet of Things', 'RESEARCH_FIELD'),
+    'uk': ('United Kingdom', 'GPE'),
+    'usa': ('United States', 'GPE'),
+    'us': ('United States', 'GPE'),
+}
+LOW_VALUE = {'CARDINAL','ORDINAL','QUANTITY','PERCENT','MONEY','TIME','DATE'}
+STOP = {'a','an','the','of','and','for','in','on','about','research','study','studies','journals','articles'}
 
 
-@st.cache_data
-def load_data():
+def norm(text):
+    return ' '.join(unicodedata.normalize('NFKC', str(text)).casefold().split())
 
-    path = Path(__file__).parent / "data" / "journal.csv"
 
-    raw_df = pd.read_csv(
-        path,
-        low_memory=False
-    )
-
-    cleaned_df, statistics = preprocess_data(raw_df)
-
-    return raw_df, cleaned_df, statistics
-
-# Load NLP model
-@st.cache_resource
-def load_model():
-    return spacy.load("en_core_web_sm")
-
-raw_df, df, preprocessing_stats = load_data()
-nlp = load_model()
+def words(text):
+    return [w for w in re.findall(r'\b\w+\b', norm(text)) if w not in STOP]
 
 
 @st.cache_resource
-def load_academic_matcher(_nlp, dataset, original_dataset):
-
-    return build_matcher(_nlp, dataset, original_dataset)
-
-
-academic_matcher = load_academic_matcher(
-    nlp,
-    df,
-    raw_df
-)
-init_database()
-
-def prepare_search_index(include_journals):
-    progress_slot = st.empty()
-
-    def show_progress(current, total):
-        if total:
-            progress_slot.progress(current / total, text=f"Updating academic library: {current:,} / {total:,}")
-
-    try:
-        result = refresh_index(df, nlp, academic_matcher, include_journals, show_progress)
-    except Exception as error:
-        st.error("The academic library could not be prepared. Check the app logs.")
-        print("Index refresh error:", error)
-        st.stop()
-    finally:
-        progress_slot.empty()
-    if result["failed"]:
-        st.warning("Some documents could not be updated. Search coverage may be incomplete.")
-        print("Index refresh errors:", result["errors"][:5])
-
-
-# Sidebar navigation
-st.sidebar.title("📚 Journal and Article DMS")
-
-navigation = [
-    "Home",
-    "Journal Library",
-    "My Articles",
-    "Intelligent Search"
-]
-
-with st.sidebar.expander("Developer Tools"):
-
-    show_developer_tools = st.checkbox(
-        "Show technical pages",
-        value=False
-    )
-
-if show_developer_tools:
-
-    navigation.extend([
-        "Data Preprocessing",
-        "Named Entity Recognition",
-        "Database Management"
-    ])
-
-page = st.sidebar.radio(
-    "Navigation",
-    navigation
-)
-
-# Dashboard
-if page == "Home":
-    st.title("Journal and Article DMS")
-    st.caption("NLP-based Academic Document Management System")
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric("Total Journals", f"{len(df):,}")
-    col2.metric("Countries", df["Country"].nunique())
-    col3.metric("Publishers", df["Publisher"].nunique())
-
-    st.subheader("About the System")
-
-    st.write(
-        "An intelligent document management system "
-        "that uses Natural Language Processing to "
-        "manage, search and retrieve academic documents."
-    )
-
-    st.subheader("Top 10 Countries by Journal Count")
-
-    st.bar_chart(
-        df["Country"].value_counts().head(10)
-    )
-
-
-# Journal Library
-elif page == "Journal Library":
-
-    st.title("Journal Library")
-
-    st.caption(
-        "Browse, search and inspect academic journals."
-    )
-
-    # ==============================
-    # 1. Journal Search
-    # ==============================
-
-    st.subheader("Search Journals")
-
-    query = st.text_input(
-        "Search journal title",
-        placeholder="Enter a journal title..."
-    )
-
-    results = df[
-        df["Title"].str.contains(
-            query,
-            case=False,
-            na=False,
-            regex=False
-        )
-    ]
-
-    # ==============================
-    # 2. Journal Filters
-    # ==============================
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-
-        countries = ["All Countries"] + sorted(
-            df.loc[
-                df["Country"] != "",
-                "Country"
-            ].unique().tolist()
-        )
-
-        selected_country = st.selectbox(
-            "Country",
-            countries
-        )
-
-    with col2:
-
-        quartiles = ["All Quartiles"] + sorted(
-            df.loc[
-                df["Best Quartile"] != "",
-                "Best Quartile"
-            ].unique().tolist()
-        )
-
-        selected_quartile = st.selectbox(
-            "Journal Quartile",
-            quartiles
-        )
-
-    if selected_country != "All Countries":
-
-        results = results[
-            results["Country"] == selected_country
-        ]
-
-    if selected_quartile != "All Quartiles":
-
-        results = results[
-            results["Best Quartile"] == selected_quartile
-        ]
-
-    # ==============================
-    # 3. Display Journal Records
-    # ==============================
-
-    st.write(f"Found {len(results):,} journals")
-
-    st.dataframe(
-        results[
-            [
-                "Document_ID",
-                "Title",
-                "Country",
-                "Publisher",
-                "Best Quartile",
-                "SJR-index",
-                "CiteScore",
-                "H-index"
-            ]
-        ],
-        hide_index=True
-    )
-
-    if results.empty:
-
-        st.warning(
-            "No journals match your search criteria."
-        )
-
-    else:
-
-        st.divider()
-
-        # ==============================
-        # 4. Document Viewer
-        # ==============================
-
-        st.subheader("Journal Document Viewer")
-
-        selected_index = st.selectbox(
-            "Select a journal to view",
-            options=results.index.tolist(),
-            format_func=lambda i: (
-                f"{df.loc[i, 'Title']} "
-                f"({df.loc[i, 'Document_ID']})"
-            )
-        )
-
-        selected = df.loc[selected_index]
-
-        st.markdown(
-            f"### {selected['Title']}"
-        )
-
-        st.caption(
-            f"Document ID: {selected['Document_ID']}"
-        )
-
-        tab1, tab2, tab3 = st.tabs(
-            [
-                "Metadata",
-                "Document Text",
-                "Named Entities"
-            ]
-        )
-
-        # ==============================
-        # 5. Metadata Tab
-        # ==============================
-
-        with tab1:
-
-            st.subheader("Journal Information")
-
-            metadata = {
-                "Title": selected["Title"],
-                "Publisher": selected["Publisher"],
-                "Country": selected["Country"],
-                "Research Field": selected[
-                    "Best Subject Area"
-                ],
-                "Categories": selected[
-                    "Best Categories"
-                ],
-                "Language": selected[
-                    "ISO Language Code"
-                ],
-                "Coverage": selected["Coverage"],
-                "Quartile": selected["Best Quartile"]
-            }
-
-            for label, value in metadata.items():
-
-                if pd.isna(value) or value == "":
-                    value = "Not available"
-
-                st.write(f"**{label}:** {value}")
-
-            st.divider()
-
-            st.subheader("Journal Metrics")
-
-            metric1, metric2, metric3 = st.columns(3)
-
-            metric1.metric(
-                "SJR Index",
-                selected["SJR-index"]
-                if pd.notna(selected["SJR-index"])
-                else "N/A"
-            )
-
-            metric2.metric(
-                "CiteScore",
-                selected["CiteScore"]
-                if pd.notna(selected["CiteScore"])
-                else "N/A"
-            )
-
-            metric3.metric(
-                "H-index",
-                selected["H-index"]
-                if pd.notna(selected["H-index"])
-                else "N/A"
-            )
-
-        # ==============================
-        # 6. Document Text Tab
-        # ==============================
-
-        with tab2:
-
-            st.subheader("Generated Document Text")
-
-            st.caption(
-                "This document is automatically constructed "
-                "from cleaned journal metadata."
-            )
-
-            st.write(selected["Document_Text"])
-
-            st.divider()
-
-            col1, col2 = st.columns(2)
-
-            col1.metric(
-                "Word Count",
-                selected["Word_Count"]
-            )
-
-            col2.metric(
-                "Character Count",
-                len(selected["Document_Text"])
-            )
-
-            st.download_button(
-                label="Download Document",
-                data=selected["Document_Text"].encode(
-                    "utf-8"
-                ),
-                file_name=(
-                    f"{selected['Document_ID']}.txt"
-                ),
-                mime="text/plain"
-            )
-
-        # ==============================
-        # 7. Named Entities Tab
-        # ==============================
-
-        with tab3:
-
-            st.subheader("Named Entity Recognition")
-
-            st.caption(
-                "Academic entities derived from structured journal metadata.")
-
-            doc = recognize_entities(
-    nlp,
-    academic_matcher,
-    selected["Document_Text"]
-)
-
-            entities = extract_entity_records(
-    doc,
-    selected["Document_ID"]
-)
-
-            col1, col2 = st.columns(2)
-
-            col1.metric(
-                "Detected Entities",
-                len(entities)
-            )
-
-            col2.metric(
-                "Entity Types",
-                len(set(
-                    ent.label_
-                    for ent in doc.ents
-                ))
-            )
-
-            st.subheader("Highlighted Document")
-
-            html = highlight_document(selected["Document_Text"], entities)
-
-            st.components.v1.html(
-                html,
-                height=300,
-                scrolling=True
-            )
-
-            st.subheader("Extracted Entities")
-
-            if entities:
-
-                st.dataframe(
-                    pd.DataFrame(entities)[["Entity", "Type", "Description"]],
-                    hide_index=True
-                )
-
-            else:
-
-                st.info(
-                    "No named entities were detected."
-                )
-
-
-
-# Named Entity Recognition
-elif page == "Named Entity Recognition":
-
-    st.title("Named Entity Recognition")
-
-    st.caption(
-        "Academic entity extraction using statistical "
-        "and rule-based NLP techniques."
-    )
-
-    # ==============================
-    # 1. Academic Dictionary
-    # ==============================
-
-    st.subheader("Academic Entity Dictionary")
-
-    dictionary_stats = get_dictionary_statistics(df, raw_df)
-
-    st.dataframe(
-        dictionary_stats,
-        hide_index=True
-    )
-
-    st.metric(
-        "Total Dictionary Entries",
-        f"{dictionary_stats['Dictionary Entries'].sum():,}"
-    )
-
-    st.divider()
-
-    # ==============================
-    # 2. Select Input Source
-    # ==============================
-
-    st.subheader("Document Input")
-
-    source = st.radio(
-        "Input source",
-        [
-            "Enter Text",
-            "Select Journal"
-        ],
-        horizontal=True
-    )
-
-    if source == "Enter Text":
-
-        text = st.text_area(
-            "Enter academic text",
-            height=200,
-            placeholder=(
-                "Paste a research abstract or "
-                "academic document here..."
-            )
-        )
-
-    else:
-
-        selected_index = st.selectbox(
-            "Select journal",
-            options=df.index.tolist(),
-            format_func=lambda i: (
-                df.loc[i, "Title"]
-            )
-        )
-
-        text = df.loc[
-            selected_index,
-            "Document_Text"
-        ]
-
-        st.write(text)
-
-    # ==============================
-    # 3. Select Recognition Method
-    # ==============================
-
-    method = st.radio(
-        "NER method",
-        [
-            "Hybrid Academic NER",
-            "Baseline spaCy NER",
-            "Compare Both"
-        ],
-        horizontal=True
-    )
-
-    # ==============================
-    # 4. Perform NER
-    # ==============================
-
-    if st.button(
-        "Analyse Document",
-        type="primary"
-    ):
-
-        if not text.strip():
-
-            st.warning(
-                "Please enter or select a document."
-            )
-
+def load_semantic_model():
+    from sentence_transformers import SentenceTransformer
+    return SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2', device='cpu')
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def encode_entities(names):
+    return load_semantic_model().encode(list(names), batch_size=32,
+        normalize_embeddings=True, show_progress_bar=False)
+
+
+@st.cache_data(show_spinner=False, max_entries=128)
+def encode_query(text):
+    return load_semantic_model().encode(text, normalize_embeddings=True,
+        show_progress_bar=False)
+
+
+def get_candidate_entities(entity_type=None, document_type=None):
+    conditions, params = [], []
+    if entity_type:
+        conditions.append('e.entity_type = ?'); params.append(entity_type)
+    if document_type:
+        conditions.append('d.document_type = ?'); params.append(document_type)
+    where = 'WHERE ' + ' AND '.join(conditions) if conditions else ''
+    with get_connection() as conn:
+        return conn.execute(f'''SELECT MIN(e.entity_text), e.entity_type
+            FROM entities e JOIN documents d ON e.document_id=d.document_id {where}
+            GROUP BY e.entity_text COLLATE NOCASE, e.entity_type
+            ORDER BY e.entity_text COLLATE NOCASE, e.entity_type''', params).fetchall()
+
+
+def related_fields(seeds, document_type=None):
+    """Data-derived Jaccard association on document-level field co-occurrences."""
+    if not seeds:
+        return []
+    scope = 'AND d.document_type = ?' if document_type else ''
+    scope_params = [document_type] if document_type else []
+    with get_connection() as conn:
+        totals = {norm(name): n for name,n in conn.execute(f'''
+            SELECT e.entity_text, COUNT(DISTINCT e.document_id)
+            FROM entities e JOIN documents d ON d.document_id=e.document_id
+            WHERE e.entity_type='RESEARCH_FIELD' {scope}
+            GROUP BY e.entity_text COLLATE NOCASE''', scope_params)}
+        associations = {}
+        for seed in seeds:
+            seed_n = totals.get(norm(seed),0)
+            if not seed_n:
+                continue
+            rows = conn.execute(f'''
+                SELECT b.entity_text, COUNT(DISTINCT a.document_id)
+                FROM entities a JOIN entities b ON a.document_id=b.document_id
+                JOIN documents d ON d.document_id=a.document_id
+                WHERE a.entity_type='RESEARCH_FIELD' AND b.entity_type='RESEARCH_FIELD'
+                  AND a.entity_text = ? COLLATE NOCASE
+                  AND b.entity_text != a.entity_text COLLATE NOCASE {scope}
+                GROUP BY b.entity_text COLLATE NOCASE''', [seed]+scope_params).fetchall()
+            for name, overlap in rows:
+                union = seed_n + totals.get(norm(name),0) - overlap
+                jaccard = overlap/union if union else 0
+                if overlap < 2 or jaccard < .075:
+                    continue
+                key = norm(name)
+                if key not in associations or jaccard > associations[key][1]:
+                    associations[key] = (name,jaccard,seed,overlap)
+    return sorted(associations.values(), key=lambda x:(-x[1],-x[3],norm(x[0])))
+
+
+def lexical_field_score(query, field):
+    """Whole-word overlap and cautious per-word fuzzy matching; no domain map."""
+    q, f = words(query), words(field)
+    if not q or not f:
+        return 0.0
+    if norm(query) == norm(field):
+        return .98
+    scores = []
+    for token in q:
+        if token in f or (len(token)>3 and (token.rstrip('s') in f or token+'s' in f)):
+            scores.append(1.0)
+        elif len(token)>=5:
+            best = max(fuzz.ratio(token, word)/100 for word in f)
+            scores.append(best if best >= .80 else 0)
         else:
-
-            if method == "Hybrid Academic NER":
-
-                documents = {
-                    "Hybrid Academic NER":
-                        recognize_entities(
-                            nlp,
-                            academic_matcher,
-                            text
-                        )
-                }
-
-            elif method == "Baseline spaCy NER":
-
-                documents = {
-                    "Baseline spaCy NER":
-                        nlp(text)
-                }
-
-            else:
-
-                documents = {
-                    "Baseline spaCy NER":
-                        nlp(text),
-
-                    "Hybrid Academic NER":
-                        recognize_entities(
-                            nlp,
-                            academic_matcher,
-                            text
-                        )
-                }
-
-            # ==============================
-            # 5. Display Results
-            # ==============================
-
-            result_tabs = st.tabs(
-                list(documents.keys())
-            )
-
-            for tab, (name, doc) in zip(
-                result_tabs,
-                documents.items()
-            ):
-
-                with tab:
-
-                    records = extract_entity_records(
-                        doc
-                    )
-
-                    col1, col2 = st.columns(2)
-
-                    col1.metric(
-                        "Detected Entities",
-                        len(records)
-                    )
-
-                    col2.metric(
-                        "Entity Types",
-                        len({
-                            ent.label_
-                            for ent in doc.ents
-                        })
-                    )
-
-                    st.subheader(
-                        "Highlighted Document"
-                    )
-
-                    html = displacy.render(
-                        doc,
-                        style="ent",
-                        options={
-                            "colors": ENTITY_COLORS
-                        }
-                    )
-
-                    st.components.v1.html(
-                        html,
-                        height=300,
-                        scrolling=True
-                    )
-
-                    st.subheader(
-                        "Extracted Entities"
-                    )
-
-                    if records:
-
-                        entity_df = pd.DataFrame(
-                            records
-                        ).drop(
-                            columns=["Document_ID"]
-                        )
-
-                        st.dataframe(
-                            entity_df,
-                            hide_index=True
-                        )
-
-                        st.subheader(
-                            "Entity Distribution"
-                        )
-
-                        st.bar_chart(
-                            entity_df["Type"]
-                            .value_counts()
-                        )
-
-                        st.download_button(
-                            "Download Extracted Entities",
-                            data=entity_df.to_csv(
-                                index=False
-                            ).encode("utf-8"),
-                            file_name="entities.csv",
-                            mime="text/csv",
-                            key=f"download_{name}"
-                        )
-
-                    else:
-
-                        st.info(
-                            "No named entities detected."
-                        )
-
-            # ==============================
-            # 6. Model Comparison
-            # ==============================
-
-            if method == "Compare Both":
-
-                st.divider()
-
-                st.subheader(
-                    "NER Method Comparison"
-                )
-
-                comparison = []
-
-                for name, doc in documents.items():
-
-                    comparison.append({
-                        "Method": name,
-                        "Total Entities": len(doc.ents),
-                        "Unique Entity Types": len({
-                            ent.label_
-                            for ent in doc.ents
-                        }),
-                        "Journal Entities": sum(
-                            ent.label_ == "JOURNAL"
-                            for ent in doc.ents
-                        ),
-                        "Research Field Entities": sum(
-                            ent.label_ == "RESEARCH_FIELD"
-                            for ent in doc.ents
-                        )
-                    })
-
-                st.dataframe(
-                    pd.DataFrame(comparison),
-                    hide_index=True
-                )
-
-                st.info(
-                    "Entity counts compare model "
-                    "coverage, not recognition accuracy. "
-                    "Accuracy requires manually labelled "
-                    "ground-truth entities."
-                )
-
-# Data Preprocessing Page
-elif page == "Data Preprocessing":
-
-    st.title("Data Preprocessing")
-
-    st.caption(
-        "Data cleaning and preparation for "
-        "Named Entity Recognition."
-    )
-
-    stats = preprocessing_stats
-
-    # Preprocessing overview
-    col1, col2, col3, col4 = st.columns(4)
-
-    col1.metric(
-        "Original Records",
-        f"{stats['original_rows']:,}"
-    )
-
-    col2.metric(
-        "Cleaned Records",
-        f"{stats['cleaned_rows']:,}"
-    )
-
-    col3.metric(
-        "Duplicates Removed",
-        stats["duplicates_removed"]
-    )
-
-    col4.metric(
-        "Missing Titles Removed",
-        stats["invalid_titles_removed"]
-    )
-
-    st.divider()
-
-    # Missing value analysis
-    st.subheader("Missing Value Analysis")
-
-    missing_df = pd.DataFrame(
-        list(stats["missing_by_column"].items()),
-        columns=["Column", "Missing Values"]
-    )
-
-    missing_df["Percentage (%)"] = (
-        missing_df["Missing Values"]
-        / stats["original_rows"] * 100
-    ).round(2)
-
-    st.dataframe(
-        missing_df,
-        hide_index=True
-    )
-
-    st.bar_chart(
-        missing_df.set_index("Column")[
-            "Missing Values"
-        ]
-    )
-
-    st.info(
-        "Missing text fields are excluded from "
-        "constructed documents. Missing numerical "
-        "values are retained rather than fabricated."
-    )
-
-    st.divider()
-
-    # Data comparison
-    st.subheader("Before and After Preprocessing")
-
-    tab1, tab2 = st.tabs(
-        ["Raw Dataset", "Cleaned Dataset"]
-    )
-
-    preview_columns = [
-        "Title",
-        "Publisher",
-        "Country",
-        "Best Categories",
-        "CiteScore"
-    ]
-
-    with tab1:
-
-        st.dataframe(
-            raw_df[preview_columns].head(50),
-            hide_index=True
-        )
-
-    with tab2:
-
-        st.dataframe(
-            df[
-                ["Document_ID"] + preview_columns
-            ].head(50),
-            hide_index=True
-        )
-
-    st.divider()
-
-  
-
-    # Processed dataset export
-    st.subheader("Export Processed Dataset")
-
-    st.download_button(
-        label="Download Cleaned Dataset",
-        data=df.to_csv(index=False).encode("utf-8"),
-        file_name="journal_cleaned.csv",
-        mime="text/csv"
-    )
-
-# Database Management
-elif page == "Database Management":
-
-    st.title("Database Management")
-
-    st.caption(
-        "Index academic documents and manage "
-        "recognised entities in the SQLite database."
-    )
-
-    # ==============================
-    # 1. Database Overview
-    # ==============================
-
-    stats = get_database_statistics()
-
-    col1, col2, col3, col4 = st.columns(4)
-
-    col1.metric(
-        "Stored Documents",
-        f"{stats['documents']:,}"
-    )
-
-    col2.metric(
-        "Indexed Journals",
-        f"{stats['journals']:,}"
-    )
-
-    col3.metric(
-        "Stored Articles",
-        f"{stats['articles']:,}"
-    )
-
-    col4.metric(
-        "Extracted Entities",
-        f"{stats['entities']:,}"
-    )
-
-    st.metric(
-        "Unique Entities",
-        f"{stats['unique_entities']:,}"
-    )
-
-    st.divider()
-
-    # ==============================
-    # 2. Indexing Progress
-    # ==============================
-
-    st.subheader("Journal Indexing Progress")
-
-    indexed_ids = get_indexed_document_ids()
-
-    total_journals = len(df)
-
-    indexed_journals = int(
-        df["Document_ID"].isin(indexed_ids).sum()
-    )
-
-    remaining = total_journals - indexed_journals
-
-    percentage = (
-        indexed_journals / total_journals
-        if total_journals else 0
-    )
-
-    st.progress(
-        percentage,
-        text=(
-            f"{indexed_journals:,} / "
-            f"{total_journals:,} journals indexed "
-            f"({percentage:.2%})"
-        )
-    )
-
-    col1, col2 = st.columns(2)
-
-    col1.metric(
-        "Remaining Journals",
-        f"{remaining:,}"
-    )
-
-    col2.metric(
-        "Completion",
-        f"{percentage:.2%}"
-    )
-
-    st.divider()
-
-    # ==============================
-    # 3. Batch Entity Indexing
-    # ==============================
-
-    st.subheader("Batch Entity Indexing")
-
-    st.write(
-        "Perform Hybrid Academic NER on "
-        "unprocessed journals and store "
-        "their entities in the database."
-    )
-
-    batch_size = st.selectbox(
-        "Number of journals to process",
-        [10, 50, 100, 500, 1000, 5000, "All Remaining"]
-    )
-
-    if batch_size == "All Remaining":
-
-        batch_size = remaining
-
-    if st.button(
-        "Start Indexing",
-        type="primary",
-        disabled=(remaining == 0)
-    ):
-
-        progress = st.progress(0.0)
-
-        status = st.empty()
-
-        def update_progress(current, total):
-
-            if total:
-
-                progress.progress(
-                    current / total
-                )
-
-                status.write(
-                    f"Processing {current:,} "
-                    f"of {total:,} journals..."
-                )
-
-        with st.spinner("Indexing documents..."):
-
-            result = index_journals(
-                df,
-                nlp,
-                academic_matcher,
-                batch_size=batch_size,
-                progress_callback=update_progress
-            )
-
-        st.session_state["indexing_result"] = result
-
-        st.rerun()
-
-    # Display latest indexing result
-    if "indexing_result" in st.session_state:
-
-        result = st.session_state[
-            "indexing_result"
-        ]
-
-        st.success(
-            f"Indexed {result['processed']:,} journals "
-            f"and extracted "
-            f"{result['entities']:,} entities."
-        )
-
-        if result["failed"]:
-
-            st.warning(
-                f"{result['failed']} documents failed."
-            )
-
-            st.dataframe(
-                pd.DataFrame(result["errors"]),
-                hide_index=True
-            )
-
-    if remaining == 0:
-
-        st.success(
-            "All journals have been indexed."
-        )
-
-    st.divider()
-
-    # ==============================
-    # 4. Entity Distribution
-    # ==============================
-
-    st.subheader("Stored Entity Distribution")
-
-    distribution = get_entity_distribution()
-
-    if not distribution.empty:
-
-        st.bar_chart(
-            distribution.set_index(
-                "Entity Type"
-            )["Count"]
-        )
-
-        st.dataframe(
-            distribution,
-            hide_index=True
-        )
-
+            scores.append(0)
+    # Require coverage of the whole query rather than one incidental word.
+    if min(scores) == 0:
+        return 0.0
+    return (.88 if min(scores)==1 else .76) - .015*min(5,max(0,len(f)-len(q)))
+
+
+def build_search_plan(query, entity_type=None, document_type=None, top_k=8):
+    """Exact entities + scored expansions. Scores are heuristic ranking signals, not probabilities."""
+    q = norm(query)
+    plan = {'query':query,'expanded_query':query,'matches':[], 'semantic_error':False}
+    if not q:
+        return plan
+    candidates = get_candidate_entities(entity_type, document_type)
+    if not candidates:
+        return plan
+    available = {(norm(n),t):(n,t) for n,t in candidates}
+    matches = {}
+
+    def add(name, label, method, score, exact=False):
+        hit = available.get((norm(name),label))
+        if not hit:
+            return
+        name,label = hit
+        key = (norm(name),label)
+        item = {'Entity':name,'Type':label,'Method':method,
+                'Score':round(float(score),4),'Exact':bool(exact)}
+        old = matches.get(key)
+        if old is None or (item['Exact'],item['Score']) > (old['Exact'],old['Score']):
+            matches[key] = item
+
+    for name,label in candidates:
+        if norm(name)==q:
+            add(name,label,'Exact entity',1.0,True)
+    alias = ALIASES.get(q)
+    if alias and (entity_type is None or entity_type==alias[1]):
+        expanded = alias[0]
+        add(*alias,'Abbreviation expansion',.98)
     else:
-
-        st.info(
-            "Start indexing to generate "
-            "entity statistics."
-        )
-
-    st.divider()
-
-    # ==============================
-    # 5. Database Preview
-    # ==============================
-
-    st.subheader("Database Preview")
-
-    limit = st.selectbox(
-        "Preview records",
-        [10, 50, 100, 500],
-        index=1
-    )
-
-    tab1, tab2 = st.tabs(
-        [
-            "Documents Table",
-            "Entities Table"
-        ]
-    )
-
-    with tab1:
-
-        documents_df = get_documents(limit)
-
-        st.dataframe(
-            documents_df,
-            hide_index=True
-        )
-
-    with tab2:
-
-        entities_df = get_entities(limit)
-
-        st.dataframe(
-            entities_df,
-            hide_index=True
-        )
-
-    st.caption(
-        "This database preview shows a limited "
-        "number of stored records."
-    )
-
-# My Articles
-elif page == "My Articles":
-
-    st.title("My Articles")
-    prepare_search_index(include_journals=False)
-
-    st.caption(
-        "Upload, organise and explore "
-        "your academic document collection."
-    )
-
-    # Display messages after an update
-    if "article_notice" in st.session_state:
-
-        st.success(
-            st.session_state.pop("article_notice")
-        )
-
-    # ==============================
-    # 1. Article Upload
-    # ==============================
-
-    with st.expander(
-        "➕ Upload a Research Article",
-        expanded=True
-    ):
-
-        with st.form(
-            "upload_article",
-            clear_on_submit=True
-        ):
-
-            uploaded_file = st.file_uploader(
-                "Choose a document",
-                type=["pdf", "txt"],
-                help="Maximum file size: 20 MB"
-            )
-
-            article_title = st.text_input(
-                "Article title (optional)",
-                placeholder=(
-                    "Leave empty to use the filename"
-                )
-            )
-
-            submitted = st.form_submit_button(
-                "Add to Library",
-                type="primary"
-            )
-
-        if submitted:
-
-            if uploaded_file is None:
-
-                st.warning(
-                    "Please select a document."
-                )
-
-            else:
-
-                try:
-
-                    with st.spinner(
-                        "Preparing your article..."
-                    ):
-
-                        document_id, created = add_article(
-                            filename=uploaded_file.name,
-                            file_data=uploaded_file.getvalue(),
-                            title=article_title,
-                            nlp=nlp,
-                            matcher=academic_matcher
-                        )
-
-                    if created:
-
-                        st.success(
-                            "Article added successfully."
-                        )
-
-                    else:
-
-                        st.info(
-                            "This article already exists "
-                            "in your library."
-                        )
-
-                except ValueError as error:
-
-                    st.warning(str(error))
-
-                except Exception as error:
-
-                    st.error(
-                        "Unable to process the document. "
-                        "Please check that the file is valid."
-                    )
-
-                    print("Article upload error:", error)
-
-    st.divider()
-
-    # ==============================
-    # 2. Article Collection
-    # ==============================
-
-    st.subheader("Article Collection")
-
-    all_articles = list_articles()
-
-    st.metric(
-        "Stored Articles",
-        len(all_articles)
-    )
-
-    search_query = st.text_input(
-        "Search your articles",
-        placeholder="Enter article title or filename..."
-    )
-
-    articles = list_articles(search_query)
-
-    st.caption(
-        f"{len(articles)} matching articles"
-    )
-
-    if not articles:
-
-        if search_query:
-
-            st.info(
-                "No articles match your search."
-            )
-
-        else:
-
-            st.info(
-                "Your article collection is empty. "
-                "Upload your first research article above."
-            )
-
-    else:
-
-        # Map document IDs to article records
-        article_map = {
-            article["document_id"]: article
-            for article in articles
-        }
-
-        selected_id = st.selectbox(
-            "Select an article",
-            options=list(article_map.keys()),
-            format_func=lambda article_id: (
-                article_map[article_id]["title"]
-                + " — "
-                + (
-                    article_map[article_id]["file_name"]
-                    or "Article"
-                )
-            )
-        )
-
-        article = get_document(selected_id)
-
-        if article is None:
-
-            st.warning(
-                "This article is no longer available."
-            )
-
-            st.stop()
-
-        stored_entities = get_document_entities(
-            selected_id
-        )
-
-        original_file = get_original_file(
-            selected_id
-        )
-
-        st.divider()
-
-        # ==============================
-        # 3. Article Viewer
-        # ==============================
-
-        st.subheader(article["title"])
-
-        st.caption(
-            f"Added: {article['created_at']} (UTC)"
-        )
-
-        tab1, tab2, tab3 = st.tabs([
-            "Document",
-            "Key Entities",
-            "Details"
-        ])
-
-        # ==============================
-        # 4. Document Tab
-        # ==============================
-
-        with tab1:
-
-            show_highlights = st.checkbox(
-                "Highlight key entities",
-                value=True
-            )
-
-            entity_records = (
-                stored_entities.to_dict("records")
-                if show_highlights
-                else []
-            )
-
-            highlighted_html = highlight_document(
-                article["content"],
-                entity_records
-            )
-
-            st.components.v1.html(
-                highlighted_html,
-                height=650,
-                scrolling=True
-            )
-
-            col1, col2 = st.columns(2)
-
-            with col1:
-
-                if original_file:
-
-                    st.download_button(
-                        label="Download Original File",
-                        data=original_file["file_data"],
-                        file_name=original_file["file_name"],
-                        mime=original_file["mime_type"]
-                    )
-
-            with col2:
-
-                st.download_button(
-                    label="Download Extracted Text",
-                    data=article["content"].encode("utf-8"),
-                    file_name=(
-                        f"{article['title']}.txt"
-                    ),
-                    mime="text/plain"
-                )
-
-        # ==============================
-        # 5. Key Entities Tab
-        # ==============================
-
-        with tab2:
-
-            st.subheader("Key Entities")
-
-            st.caption(
-                "Important information automatically "
-                "identified in this article."
-            )
-
-            if stored_entities.empty:
-
-                st.info(
-                    "No named entities were identified."
-                )
-
-            else:
-
-                # Combine repeated entities
-                entity_summary = (
-                    stored_entities
-                    .groupby(
-                        ["Entity", "Type"],
-                        sort=False
-                    )
-                    .size()
-                    .reset_index(
-                        name="Occurrences"
-                    )
-                    .sort_values(
-                        "Occurrences",
-                        ascending=False
-                    )
-                )
-
-                col1, col2 = st.columns(2)
-
-                col1.metric(
-                    "Unique Entities",
-                    len(entity_summary)
-                )
-
-                col2.metric(
-                    "Entity Categories",
-                    entity_summary["Type"].nunique()
-                )
-
-                entity_types = [
-                    "All Categories"
-                ] + sorted(
-                    entity_summary["Type"]
-                    .unique()
-                    .tolist()
-                )
-
-                selected_type = st.selectbox(
-                    "Filter entities",
-                    entity_types
-                )
-
-                if selected_type != "All Categories":
-
-                    entity_summary = entity_summary[
-                        entity_summary["Type"]
-                        == selected_type
-                    ]
-
-                st.dataframe(
-                    entity_summary,
-                    hide_index=True,
-                    use_container_width=True
-                )
-
-                st.download_button(
-                    "Export Key Entities",
-                    data=entity_summary.to_csv(
-                        index=False
-                    ).encode("utf-8"),
-                    file_name="article_entities.csv",
-                    mime="text/csv"
-                )
-
-        # ==============================
-        # 6. Details Tab
-        # ==============================
-
-        with tab3:
-
-            st.write(
-                "**Article Title:**",
-                article["title"]
-            )
-
-            st.write(
-                "**Document Type:** Research Article"
-            )
-
-            if original_file:
-
-                st.write(
-                    "**Original Filename:**",
-                    original_file["file_name"]
-                )
-
-                st.write(
-                    "**File Size:**",
-                    f"{len(original_file['file_data']) / 1024:.1f} KB"
-                )
-
-            st.write(
-                "**Word Count:**",
-                f"{len(article['content'].split()):,}"
-            )
-
-            st.write(
-                "**Date Added:**",
-                f"{article['created_at']} (UTC)"
-            )
-
-            st.divider()
-
-            # Rename article
-            with st.form(
-                f"rename_{selected_id}"
-            ):
-
-                new_title = st.text_input(
-                    "Edit article title",
-                    value=article["title"]
-                )
-
-                rename_submitted = st.form_submit_button(
-                    "Save Changes"
-                )
-
-            if rename_submitted:
-
-                try:
-
-                    rename_article(
-                        selected_id,
-                        new_title
-                    )
-
-                    st.session_state["article_notice"] = (
-                        "Article title updated."
-                    )
-
-                    st.rerun()
-
-                except ValueError as error:
-
-                    st.warning(str(error))
-
-            st.divider()
-
-            # Delete article
-            with st.expander("Delete Article"):
-
-                st.warning(
-                    "Deleting this article will also "
-                    "remove its stored file and entities."
-                )
-
-                confirm_delete = st.checkbox(
-                    "I understand and want to delete this article",
-                    key=f"confirm_{selected_id}"
-                )
-
-                if st.button(
-                    "Delete Article",
-                    disabled=not confirm_delete,
-                    key=f"delete_{selected_id}"
-                ):
-
-                    delete_article(selected_id)
-
-                    st.session_state["article_notice"] = (
-                        "Article deleted successfully."
-                    )
-
-                    st.rerun()
-
-# Intelligent Search — V3.1
-elif page == "Intelligent Search":
-    st.title("Intelligent Search")
-    prepare_search_index(include_journals=True)
-    st.caption("Search by topic, entity or natural-language request. Include a country, quartile or document type if needed.")
-
-    with st.form("intelligent_search_v3"):
-        query_input = st.text_input("What would you like to research?",
-            placeholder="e.g. Q1 journals about plants in Japan", max_chars=250)
-        c1,c2 = st.columns(2)
-        with c1:
-            scope = st.selectbox("Search in", ["All Documents","Journals","Articles"])
-        with c2:
-            category = st.selectbox("Entity category", ["All Categories"] + get_search_entity_types(),
-                format_func=lambda t: ENTITY_NAMES.get(t,t))
-        submitted = st.form_submit_button("Search", type="primary", use_container_width=True)
-
-    if submitted:
-        st.session_state.pop("v3_search_plan", None)
-        if not query_input.strip():
-            st.warning("Please enter a topic or entity.")
-        else:
-            doc_type = {"All Documents":None,"Journals":"Journal","Articles":"Article"}[scope]
-            entity_type = None if category=="All Categories" else category
-            try:
-                with st.spinner("Discovering related academic information..."):
-                    interpreted = interpret_query(query_input, df["Country"].dropna().unique().tolist(), doc_type)
-                    doc_type = interpreted["scope"]
-                    topic = interpreted["topic"]
-                    if not topic and not (doc_type or any(interpreted["filters"].values())):
-                        raise ValueError("Enter a research topic, named entity or document filter.")
-                    if not topic and entity_type:
-                        raise ValueError("Enter a topic or choose All Categories for a filter-only search.")
-                    plan = (build_search_plan(topic,entity_type,doc_type,top_k=8) if topic else
-                            {"query":"", "expanded_query":"", "matches":[], "semantic_error":False})
-                st.session_state["v3_search_plan"] = {"plan":plan,"scope":doc_type,"interpreted":interpreted}
-                st.session_state["v3_search_run"] = st.session_state.get("v3_search_run",0)+1
-            except ValueError as exc:
-                st.warning(str(exc))
-            except Exception as exc:
-                st.error("Search could not be completed. Please try again.")
-                print("Search plan error:",repr(exc))
-
-    saved = st.session_state.get("v3_search_plan")
-    if not saved or "interpreted" not in saved:
-        st.subheader("Explore your research interests")
-        st.write("Search for a research subject, a journal, an institution, or a location. "
-                 "Results can include related academic fields even when the exact phrase is absent.")
-        st.caption("Try: Q1 journals about plants in Japan · AI journals in Malaysia · Articles mentioning Google · United Kingdom")
-    else:
-        plan, doc_type = saved["plan"], saved["scope"]
-        run = st.session_state.get("v3_search_run",0)
-        interpreted = saved["interpreted"]
-        filters = interpreted["filters"]
-        query = interpreted["original"]
-        topic = interpreted["topic"]
-        filter_only = not topic
-        country = filters["country"]
-        quartile = filters["quartile"]
-        ids = eligible_journal_ids(df, quartile)
-        retrieval = {"country": country, "eligible_ids": ids, "filter_only": filter_only}
-        matches = plan["matches"]
-        st.divider()
-        st.subheader(f'Search results for "{query}"')
-        # Display what the parser understood, not model internals.
-        criteria = []
-        if topic:
-            criteria.append(f'Topic / entity: {plan["expanded_query"]}')
-        if doc_type:
-            criteria.append(f'Documents: {doc_type}s')
-        if country:
-            criteria.append(f'Country: {country}')
-        if quartile:
-            criteria.append(f'Quartile: {quartile}')
-        if criteria:
-            st.write("**Understood search:** " + " · ".join(criteria))
-        for warning in interpreted["warnings"]:
-            st.caption(warning)
-        if plan["semantic_error"]:
-            st.warning("Semantic matching is unavailable. Exact, spelling and indexed topic relationships are still used.")
-        indexed_ids=get_indexed_document_ids()
-        indexed_count=int(df["Document_ID"].isin(indexed_ids).sum())
-        if doc_type!="Article" and indexed_count<len(df):
-            st.caption(f"Search covers {indexed_count:,} of {len(df):,} journal records.")
-        if not matches and not filter_only:
-            st.info("No sufficiently relevant indexed entities were found. Try a different topic or broaden your filters.")
-        else:
-            total_all,exact_all=count_ranked_documents(matches,doc_type,**retrieval)
-            if total_all==0:
-                st.info("No documents satisfy the interpreted topic and all selected filters. Try a broader query or remove a filter.")
-            else:
-                if filter_only:
-                    st.metric("Matching documents",f"{total_all:,}")
-                else:
-                    m1,m2,m3=st.columns(3)
-                    m1.metric("Matching documents",f"{total_all:,}")
-                    m2.metric("Exact matches",f"{exact_all:,}")
-                    m3.metric("Related-only matches",f"{total_all-exact_all:,}")
-                related=[m for m in matches if not m['Exact']]
-                exact=[m for m in matches if m['Exact']]
-                if related:
-                    with st.expander("Related topics and entities",expanded=True):
-                        st.caption("Discovered from academic field names, semantic similarity and shared indexed research classifications. All document results respect your filters; a suggested topic may have no matching documents under those filters.")
-                        st.dataframe(pd.DataFrame([
-                            {"Topic / Entity":m['Entity'],"Category":ENTITY_NAMES.get(m['Type'],m['Type']),
-                             "Why suggested":m['Method']} for m in related
-                        ]), hide_index=True,use_container_width=True)
-                # Default is the union of all exact and related matches, not one entity at a time.
-                modes=["All relevant documents"]
-                if exact:
-                    modes.append("Exact matches only")
-                if related:
-                    modes.append("Related entities only")
-                mode=st.radio("Show",modes,horizontal=True,key=f"v3_mode_{run}")
-                active=exact if mode=="Exact matches only" else related if mode=="Related entities only" else matches
-                # Related entities only means matches to related terms; a document can also contain an exact entity.
-                if mode=="Related entities only":
-                    st.caption("Documents containing related entities, including documents that may also have an exact match.")
-                if related and mode!="Exact matches only":
-                    chosen_topics=st.multiselect("Narrow to specific related topics (optional)",
-                        options=list(range(len(related))),
-                        format_func=lambda i:f"{related[i]['Entity']} — {ENTITY_NAMES.get(related[i]['Type'],related[i]['Type'])}",
-                        key=f"v3_topics_{run}_{mode}")
-                    if chosen_topics:
-                        active=([*exact] if mode=="All relevant documents" else [])+[related[i] for i in chosen_topics]
-                        st.caption("Exact matches are retained in All relevant documents mode.")
-                total,_=count_ranked_documents(active,doc_type,**retrieval)
-                if not total:
-                    st.info("No documents match these selections.")
-                else:
-                    page_size=10
-                    pages=(total+page_size-1)//page_size
-                    # Changes in search/filter selection use a new widget key, avoiding stale pagination.
-                    page_key=f"v3_page_{run}_{mode}_{tuple((m['Entity'],m['Type']) for m in active)}_{pages}"
-                    page_number=st.number_input("Results page",min_value=1,max_value=pages,step=1,key=page_key) if pages>1 else 1
-                    offset=(int(page_number)-1)*page_size
-                    results=search_ranked_documents(active,doc_type,page_size,offset,**retrieval)
-                    st.caption(f"Showing {offset+1:,}–{offset+len(results):,} of {total:,} documents · {'sorted by title' if filter_only else 'ranked by relevance'}")
-                    if results.empty:
-                        st.info("The collection has changed. Please search again.")
-                    else:
-                        display=results[["Title","Document Type","Matched entities","Exact"]].copy()
-                        display["Match type"]=display.pop("Exact").map({1:"Exact",0:"Related"})
-                        if filter_only:
-                            display["Match type"]="Metadata / document filter"
-                        if doc_type != "Article":
-                            metadata=df.set_index("Document_ID")[["Country","Best Quartile"]]
-                            display["Country"]=results["Document_ID"].map(metadata["Country"]).fillna("")
-                            display["Quartile"]=results["Document_ID"].map(metadata["Best Quartile"]).fillna("")
-                        st.dataframe(display,hide_index=True,use_container_width=True)
-                        st.divider()
-                        st.subheader("Document Viewer")
-                        doc_map=results.set_index("Document_ID").to_dict("index")
-                        selection=st.selectbox("Open a matching document",list(doc_map),
-                            format_func=lambda did:f"{doc_map[did]['Title']} — {doc_map[did]['Document Type']}",
-                            key=f"v3_doc_{page_key}_{page_number}")
-                        document=get_document(selection)
-                        if document is None:
-                            st.warning("This document is no longer available.")
-                        else:
-                            st.subheader(document['title'])
-                            st.caption(document['document_type'])
-                            if document['publisher']:
-                                st.write("**Publisher:**",document['publisher'])
-                            if document['country']:
-                                st.write("**Country:**",document['country'])
-                            found=get_ranked_matching_entities(selection,active)
-                            if country or quartile:
-                                st.caption("Applied filters: " + " · ".join(x for x in [f"Country: {country}" if country else "", f"Quartile: {quartile}" if quartile else ""] if x))
-                            if not found.empty:
-                                why=(found.groupby(['Entity','Type','Reason'],sort=False).size()
-                                     .reset_index(name='Occurrences'))
-                                why['Type']=why['Type'].map(lambda t:ENTITY_NAMES.get(t,t))
-                                st.markdown("**Why this document matches**")
-                                st.dataframe(why,hide_index=True,use_container_width=True)
-                            highlight_mode=st.radio("Highlight",["Matched entities","All named entities","No highlighting"],
-                                horizontal=True,key=f"v3_highlight_{selection}")
-                            if highlight_mode=="Matched entities":
-                                highlights=found.to_dict('records')
-                            elif highlight_mode=="All named entities":
-                                highlights=get_document_entities(selection).to_dict('records')
-                            else:
-                                highlights=[]
-                            if document['document_type']=='Journal':
-                                st.caption("Journal description generated from publication metadata, not a full research article.")
-                            st.components.v1.html(highlight_document(document['content'],highlights),height=500,scrolling=True)
-                            c1,c2=st.columns(2)
-                            with c1:
-                                st.download_button("Download document text",document['content'].encode('utf-8'),
-                                    file_name=f"{document['title']}.txt",mime='text/plain',key='v3_download_text')
-                            with c2:
-                                if document['document_type']=='Article':
-                                    original=get_original_file(selection)
-                                    if original:
-                                        st.download_button("Download original file",original['file_data'],
-                                            file_name=original['file_name'],mime=original['mime_type'],key='v3_download_original')
+        alias = None
+        expanded = query
+    plan['expanded_query'] = expanded
+    exact_types = {m['Type'] for m in matches.values() if m['Exact']}
+    fields = [(n,t) for n,t in candidates if t=='RESEARCH_FIELD']
+    eq = norm(expanded)
+
+    # Whole-entity spelling correction, rather than substring matching.
+    corrections = []
+    if len(eq)>=4:
+        for name,label in candidates:
+            if label in LOW_VALUE or norm(name)==eq:
+                continue
+            score = fuzz.ratio(eq,norm(name))/100
+            if score >= .90:
+                corrections.append((score,name,label))
+    corrections.sort(key=lambda x:(-x[0],norm(x[1]),x[2]))
+    named_correction = next((x for x in corrections if x[2] in {'GPE','LOC','PERSON','ORG'}),None)
+    # Known person/organisation/location intent should not be expanded into an unrelated topic.
+    named_intent = (alias and alias[1]!='RESEARCH_FIELD') or (
+        exact_types and 'RESEARCH_FIELD' not in exact_types and bool(exact_types-{'JOURNAL'}))
+    if (not exact_types and named_correction and named_correction[0]>=.90 and not alias
+            and not any(lexical_field_score(expanded,n)>0 for n,_ in fields)):
+        named_intent = True
+    allow_fields = entity_type in (None,'RESEARCH_FIELD') and not named_intent
+
+    if allow_fields:
+        for name,label in fields:
+            score = lexical_field_score(expanded,name)
+            if score:
+                add(name,label,'Academic field / word match',score)
+        for score,name,label in corrections:
+            if label=='RESEARCH_FIELD':
+                add(name,label,'Spelling correction',.93*score)
+
+    def semantic(pool, threshold, limit):
+        if not pool:
+            return
+        try:
+            names = tuple(n for n,_ in pool)
+            vectors = encode_entities(names)
+            similarities = np.asarray(vectors @ encode_query(expanded))
+            for i in np.argsort(-similarities,kind='stable')[:limit]:
+                score = float(similarities[i])
+                if score >= threshold:
+                    # Map cosine to an internal score below exact and strong lexical matches.
+                    add(*pool[i],'Semantic similarity',.45+.45*min(1.0,score))
+        except Exception as exc:
+            plan['semantic_error'] = True
+            print('Semantic search unavailable:',repr(exc))
+
+    association_keys = []
+    if allow_fields and fields:
+        semantic(fields,.45,top_k)
+        # Discover related classifications from the actual indexed collection.
+        seed_rows = sorted((m for m in matches.values() if m['Type']=='RESEARCH_FIELD'),
+            key=lambda m:-m['Score'])
+        seeds = [m['Entity'] for m in seed_rows[:2] if m['Score']>=.68]
+        for name,jaccard,seed,overlap in related_fields(seeds,document_type)[:top_k]:
+            add(name,'RESEARCH_FIELD',f'Co-classified with {seed}',.58+.35*jaccard)
+            association_keys.append((norm(name),'RESEARCH_FIELD'))
+
+    field_matches = any(m['Type']=='RESEARCH_FIELD' for m in matches.values())
+    if not field_matches or entity_type not in (None,'RESEARCH_FIELD'):
+        allowed_types = ({alias[1]} if alias else (exact_types-{'JOURNAL'} if named_intent and exact_types else None))
+        if named_intent and not allowed_types and named_correction:
+            allowed_types={named_correction[2]}
+        for score,name,label in corrections[:top_k*3]:
+            if allowed_types and label not in allowed_types:
+                continue
+            # Keep existing exact matches, and add alternate spellings where appropriate.
+            add(name,label,'Spelling correction',.93*score)
+        # For an absent named entity use semantic alternatives; avoid embedding 18k journal titles by default.
+        if not matches:
+            pool = [(n,t) for n,t in candidates if t not in LOW_VALUE
+                    and (not allowed_types or t in allowed_types)
+                    and (entity_type=='JOURNAL' or t!='JOURNAL')]
+            semantic(pool,.49,top_k)
+
+    ranked = sorted(matches.values(),key=lambda m:(not m['Exact'],-m['Score'],norm(m['Entity']),m['Type']))
+    exact = [m for m in ranked if m['Exact']]
+    related = [m for m in ranked if not m['Exact']]
+    # Reserve up to two slots for observed field relationships, so a long list
+    # of embedding matches cannot hide all data-derived associations.
+    selected = related[:top_k]
+    if top_k >= 4 and association_keys:
+        required = [matches[k] for k in association_keys[:2] if k in matches and not matches[k]['Exact']]
+        required_keys = {(norm(m['Entity']),m['Type']) for m in required}
+        selected = required + [m for m in related if (norm(m['Entity']),m['Type']) not in required_keys][:top_k-len(required)]
+        selected.sort(key=lambda m:(-m['Score'],norm(m['Entity']),m['Type']))
+    plan['matches'] = exact + selected
+    return plan
+
+
+# Backwards-compatible helper for previous UI versions.
+def suggest_entities(query, entity_type=None, document_type=None, top_k=5):
+    return [m for m in build_search_plan(query,entity_type,document_type,top_k)['matches'] if not m['Exact']]
+
+
+def is_topic_query(query):
+    alias = ALIASES.get(norm(query))
+    if alias and alias[1]=='RESEARCH_FIELD':
+        return True
+    return any(lexical_field_score(query,n)>0 for n,_ in get_candidate_entities('RESEARCH_FIELD'))
