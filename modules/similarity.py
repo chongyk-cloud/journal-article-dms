@@ -118,7 +118,7 @@ def lexical_field_score(query, field):
     return (.88 if min(scores)==1 else .76) - .015*min(5,max(0,len(f)-len(q)))
 
 
-def build_search_plan(query, entity_type=None, document_type=None, top_k=8):
+def _base_search_plan(query, entity_type=None, document_type=None, top_k=8):
     """Exact entities + scored expansions. Scores are heuristic ranking signals, not probabilities."""
     q = norm(query)
     plan = {'query':query,'expanded_query':query,'matches':[], 'semantic_error':False}
@@ -244,9 +244,153 @@ def build_search_plan(query, entity_type=None, document_type=None, top_k=8):
     return plan
 
 
+# Supplement unfamiliar academic terms with actual catalogue evidence.
+# No subject-specific mappings, external requests, or new dependencies.
+_TITLE_STOP = STOP | {'journal','international','review','reviews','annual',
+    'science','sciences','research','academic','publication','proceedings',
+    'find','show','me','please','papers','paper','related','topics'}
+
+
+def _title_terms(text):
+    return [w for w in re.findall(r'[^\W_]+', norm(text)) if w not in _TITLE_STOP]
+
+
+def _same_word(a, b):
+    return a == b or (len(a) > 3 and len(b) > 3 and
+        (a == b+'s' or b == a+'s' or a == b+'es' or b == a+'es'))
+
+
+def catalogue_topic_evidence(query, document_type=None, limit=4, include_titles=False):
+    """Map uncommon terms in journal titles to their indexed research fields.
+
+    Whole-query token coverage is required. Spelling alternatives are used only
+    if no exact-token titles exist, with a conservative per-token threshold.
+    Broad classifications are penalised by corpus prevalence.
+    """
+    if document_type == 'Article' or limit <= 0:
+        return []
+    tokens = _title_terms(query)
+    if not tokens or len(tokens)>6 or not any(len(t)>=4 for t in tokens):
+        return []
+    # A journal title is evidence only if it is actually in the indexed corpus.
+    with get_connection() as conn:
+        titles = conn.execute("""SELECT d.document_id,d.title FROM documents d
+            WHERE d.document_type='Journal' AND EXISTS
+            (SELECT 1 FROM entities e WHERE e.document_id=d.document_id
+             AND e.entity_type='RESEARCH_FIELD')""").fetchall()
+        hit_ids = []
+        title_words = [(did, set(_title_terms(title))) for did,title in titles]
+        for did, terms in title_words:
+            if terms and all(any(_same_word(t,w) for w in terms) for t in tokens):
+                hit_ids.append(did)
+        fuzzy = False
+        if not hit_ids and any(len(t)>=7 for t in tokens):
+            # Memoise token comparisons across repeated title vocabulary.
+            memo = {}
+            def token_match(t,w):
+                key=(t,w)
+                if key not in memo:
+                    memo[key]=_same_word(t,w) or (min(len(t),len(w))>=7
+                        and t[0]==w[0] and fuzz.ratio(t,w)>=90)
+                return memo[key]
+            for did,terms in title_words:
+                if terms and all(any(token_match(t,w) for w in terms) for t in tokens):
+                    hit_ids.append(did)
+            fuzzy = bool(hit_ids)
+        if not hit_ids:
+            return []
+        import json
+        rows = conn.execute("""SELECT MIN(e.entity_text), COUNT(DISTINCT e.document_id),
+            COUNT(DISTINCT CASE WHEN e.document_id IN (SELECT value FROM json_each(?))
+            THEN e.document_id END) AS support
+            FROM entities e JOIN documents d ON d.document_id=e.document_id
+            WHERE d.document_type='Journal' AND e.entity_type='RESEARCH_FIELD'
+            GROUP BY e.entity_text COLLATE NOCASE HAVING support>0""",
+            [json.dumps(hit_ids)]).fetchall()
+    # Prefer fields concentrated among the matching titles, not very broad labels.
+    ranked=[]
+    for name,total,support in rows:
+        coverage=support/len(hit_ids)
+        specificity=support/max(1,total)
+        strength=coverage*(.65+.35*min(1.0,specificity*20))
+        if 'miscellaneous' in norm(name): strength *= .8
+        ranked.append((strength,support,name))
+    ranked.sort(key=lambda x:(-x[0],-x[1],norm(x[2])))
+    out=[]
+    if include_titles:
+        import json
+        with get_connection() as conn:
+            title_matches=conn.execute("""SELECT DISTINCT e.entity_text FROM entities e
+                JOIN documents d ON d.document_id=e.document_id
+                WHERE d.document_type='Journal' AND e.entity_type='JOURNAL'
+                AND e.document_id IN (SELECT value FROM json_each(?))
+                AND e.entity_text=d.title COLLATE NOCASE
+                ORDER BY LENGTH(e.entity_text),e.entity_text COLLATE NOCASE LIMIT 3""",
+                [json.dumps(hit_ids)]).fetchall()
+        for (title,) in title_matches:
+            out.append({'Entity':title,'Type':'JOURNAL',
+                'Method':'Specialised journal-title spelling match' if fuzzy else 'Specialised journal-title match',
+                'Score':.84 if fuzzy else .92,'Exact':False})
+    for strength,support,name in ranked[:limit]:
+        reason=('Specialised journal-title spelling match' if fuzzy else
+                'Specialised journal-title evidence')
+        out.append({'Entity':name,'Type':'RESEARCH_FIELD',
+                    'Method':f'{reason} ({support} indexed journal(s))',
+                    'Score':round((.69 if fuzzy else .75)+.10*strength,4),
+                    'Exact':False})
+    return out
+
+
+def build_search_plan(query, entity_type=None, document_type=None, top_k=8):
+    """Keep normal hybrid matching; supplement weak topic evidence conservatively."""
+    plan=_base_search_plan(query,entity_type,document_type,top_k)
+    if top_k<=0 or entity_type not in (None,'RESEARCH_FIELD') or document_type=='Article':
+        return plan
+    existing=plan['matches']
+    if not norm(query) or norm(query) in ALIASES:
+        return plan
+    if any(m['Exact'] and m['Type'] not in ('JOURNAL','RESEARCH_FIELD') for m in existing):
+        return plan
+    # Strong exact/lexical topic matches already have the normal expansions.
+    query_tokens=words(plan['expanded_query'])
+    if any(m['Type']=='RESEARCH_FIELD' and (m['Exact'] or
+            (m['Method']=='Academic field / word match' and query_tokens and
+             all(any(_same_word(t,w) for w in words(m['Entity'])) for t in query_tokens)))
+            for m in existing):
+        return plan
+    try:
+        evidence=catalogue_topic_evidence(plan['expanded_query'],document_type,min(4,top_k),
+                                           include_titles=entity_type is None)
+        # Literal catalogue evidence can disambiguate misleading fuzzy field
+        # matches (e.g. phycology versus psychology). Keep alternatives, but
+        # rank unsupported weak expansions below the catalogue evidence.
+        if any(m['Method'].startswith('Specialised journal-title evidence') for m in evidence):
+            supported={norm(m['Entity']) for m in evidence if m['Type']=='RESEARCH_FIELD'}
+            existing=[dict(m, Score=min(m['Score'],.64))
+                      if not m['Exact'] and m['Type']=='RESEARCH_FIELD'
+                      and norm(m['Entity']) not in supported
+                      and (m['Method'].startswith('Co-classified') or m['Method'] in
+                           ('Academic field / word match','Spelling correction'))
+                      else m for m in existing]
+        # Preserve all old candidates. Reinforce existing weak matches or add new
+        # real indexed classifications, rather than discarding prior results.
+        by_key={(norm(m['Entity']),m['Type']):m for m in existing}
+        for m in evidence:
+            key=(norm(m['Entity']),m['Type'])
+            old=by_key.get(key)
+            if old is None or (not old['Exact'] and m['Score']>old['Score']):
+                by_key[key]=m
+        plan['matches']=sorted(by_key.values(),key=lambda m:(not m['Exact'],
+                    -m['Score'],norm(m['Entity']),m['Type']))
+    except Exception as exc:
+        # The existing search remains usable even if the supplementary lookup fails.
+        print('Catalogue topic expansion unavailable:',repr(exc))
+    return plan
+
+
 # Backwards-compatible helper for previous UI versions.
 def suggest_entities(query, entity_type=None, document_type=None, top_k=5):
-    return [m for m in build_search_plan(query,entity_type,document_type,top_k)['matches'] if not m['Exact']]
+    return [m for m in build_search_plan(query,entity_type,document_type,top_k)['matches'] if not m['Exact']][:top_k]
 
 
 def is_topic_query(query):
